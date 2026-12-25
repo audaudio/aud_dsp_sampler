@@ -169,30 +169,6 @@ void writeRf64(const std::string& file, const std::vector<float>& samples, uint6
             static_cast<std::streamsize>(samples.size() * kFloatBytes));
 }
 
-// The bytes of a file.
-std::vector<char> bytesOf(const std::string& file) {
-  std::ifstream in(file, std::ios::binary);
-  return std::vector<char>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-// The Base64 text of `bytes`, as a <sample> header embeds a file.
-std::string base64Of(const std::vector<char>& bytes) {
-  static const char kDigits[] =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  std::string text;
-  for (size_t i = 0; i < bytes.size(); i += 3) {
-    const size_t left = bytes.size() - i;
-    uint32_t chunk = static_cast<uint32_t>(static_cast<uint8_t>(bytes[i])) << 16;
-    if (left > 1) chunk |= static_cast<uint32_t>(static_cast<uint8_t>(bytes[i + 1])) << 8;
-    if (left > 2) chunk |= static_cast<uint8_t>(bytes[i + 2]);
-    text += kDigits[(chunk >> 18) & 63];
-    text += kDigits[(chunk >> 12) & 63];
-    text += left > 1 ? kDigits[(chunk >> 6) & 63] : '=';
-    text += left > 2 ? kDigits[chunk & 63] : '=';
-  }
-  return text;
-}
-
 // The region a load keeps beside the one it drops on key 60: a sine of
 // 375 Hz on key 61, short enough for its head.
 std::string keptRegion(const TempFolder& folder) {

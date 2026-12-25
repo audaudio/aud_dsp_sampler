@@ -13,5 +13,6 @@ library;
 
 export 'src/aud_dsp_sampler_version.dart';
 export 'src/aud_sfz_preset.dart';
+export 'src/aud_sfz_sample_text.dart';
 export 'src/aud_sfz_sampler.dart';
 export 'src/aud_sfz_voice_stats.dart';

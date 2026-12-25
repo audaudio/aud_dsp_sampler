@@ -134,6 +134,26 @@ void main() {
 }
 ```
 
+A sample an app generated or recorded travels in the text itself, as the
+bytes of a WAV or FLAC file:
+
+```dart
+import 'dart:typed_data';
+
+import 'package:aud_dsp_sampler/aud_dsp_sampler.dart';
+
+String instrumentOf(Uint8List wavOrFlac) =>
+    '${AudSfzSampleText.header('take 1.wav', wavOrFlac)}' // ends its line
+    '<region> sample=take 1.wav pitch_keycenter=60\n';
+```
+
+The text is a load like any other. On an Apple silicon Mac a text of 1 MB
+loads in 9 ms, one of 10 MB in 78 ms and one of 50 MB in 0.4 s; of that,
+building the header and setting the text hold the calling isolate for 3, 30 and
+150 ms. Up to about 10 MB - 78 s of mono at 16 bits and 48 kHz - that is no
+matter; a longer sample is better off in a file, which streams. A sample in
+the text stays in memory whole, as 32-bit floats and once per node.
+
 Tests and examples play the generated test instrument of `testing.dart`,
 which ships no sample files (scope-002):
 

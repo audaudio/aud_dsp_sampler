@@ -9,10 +9,10 @@
 - Answer the messages the sampler does not take
 - Test what a voice that sounds follows
 - Set an opcode on every region with one message
+- Put samples into the text of an instrument
 
-/regions/ takes ampeg_, fileg_, filter0/ and filter1/; another opcode is refused
-Test what reaches the note that sounds and what the next one
-Measure the message on 2,000 regions
+AudSfzSampleText.header() writes the bytes of a WAV or FLAC file as a <sample> header
+Test texts of 1, 10 and 50 MB, and a FLAC sample in the text
 Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic.com)
 
 ## 1.0.1 - 2026-12-25
