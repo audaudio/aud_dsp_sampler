@@ -7,11 +7,11 @@
 - Play every frame of a file once
 - Take 32-bit integers where sfizz counts in 64 bits
 - Answer the messages the sampler does not take
+- Test what a voice that sounds follows
 
-One string of at most 64 bytes passes, e.g. for loop_mode
-/error names the path, the type tags and the reason: refused, unmatched or index
-An unknown word leaves the value as it is instead of setting the default
-The setters of sw_label, sw_up, sw_down and sw_previous with a word are gone: they copied it or read it as a number
+A loop range and a crossfade reach a held voice; offset and end the next note
+A region with trigger=release plays at the note off
+A golden of a loop that moves under a held note
 Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic.com)
 
 ## 1.0.1 - 2026-12-25

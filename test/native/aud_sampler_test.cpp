@@ -1395,6 +1395,180 @@ AUD_TEST(answers_a_message_to_a_part_that_is_not_there) {
 }
 
 // ############################################################################
+// What a voice that sounds follows (ticket sampler_messages)
+
+namespace {
+
+// A tone of 375 Hz for 12,800 frames, then one of 750 Hz up to 48,000: both
+// periods divide 128 frames, so that a loop of whole 128 frames has no seam,
+// and the pitch tells where in the file a voice plays.
+std::vector<float> twoTones() {
+  std::vector<float> samples = sine(375, 1.0);
+  const std::vector<float> high = sine(750, 1.0);
+  std::copy(high.begin() + 12800, high.end(), samples.begin() + 12800);
+  return samples;
+}
+
+// The steepest step between two frames of a tone of the instrument.
+double steepest(double frequency) { return kLevel * 2 * kPi * frequency / kRate; }
+
+// -60 dBFS: what a step may exceed the steepest one of the tone by.
+constexpr double kClick = 0.001;
+
+// A fixture that plays `region` on the file `samples` from its first block
+// on.
+struct Playing {
+  TempFolder folder;
+  Fixture f;
+  int32_t node;
+
+  Playing(const std::vector<float>& samples, const std::string& region) : node(f.sampler()) {
+    writeWav(folder.file("a.wav"), samples);
+    AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"),
+                            "<region> sample=a.wav pitch_keycenter=69 " + region + "\n"));
+    f.renderOffline(256);
+    f.left.clear();
+    f.noteOn(node, 69);
+  }
+  void send(const char* path, const std::vector<AudMessageArg>& args) {
+    AUD_CHECK(sendMessage(f, node, path, args) == AUD_OK);
+  }
+};
+
+AudMessageArg floatArg(float value) {
+  AudMessageArg arg{};
+  arg.type = AUD_ARG_FLOAT;
+  arg.value.f = value;
+  return arg;
+}
+
+}  // namespace
+
+AUD_TEST(moves_the_loop_of_a_held_voice_without_a_click) {
+  Playing p(twoTones(), "loop_mode=loop_continuous loop_start=2560 loop_end=8959");
+  Fixture& f = p.f;
+  f.renderOffline(24000);
+  p.send("/region0/loop_range", {int32Arg(14080), int32Arg(20479)});
+  // The voice plays on to the end of the new loop, at most 17,920 frames.
+  f.renderOffline(24000);
+  // Then it stays on the new range: 40 blocks are more than a pass of 6,400.
+  for (int block = 0; block < 40; ++block) {
+    const Reply position = ask(f, p.node, "/voice0/source_position");
+    AUD_CHECK(position.ints.size() == 1 && position.ints.front() >= 14080 &&
+              position.ints.front() <= 20479);
+  }
+  AUD_CHECK_NEAR(frequencyOf(f.left, 1000, 24000), 375.0, 0.5);
+  AUD_CHECK_NEAR(frequencyOf(f.left, 43000, f.left.size()), 750.0, 0.5);
+  const size_t moved = f.left.size();
+  // The longer crossfade, over two passes of the loop and more.
+  p.send("/region0/loop_crossfade", {floatArg(0.05f)});
+  f.renderOffline(16000);
+  AUD_CHECK(replies(f).empty());
+  AUD_CHECK(largestStep(f.left, 1, 24000) <= steepest(375) + kClick);
+  AUD_CHECK(largestStep(f.left, 24000, f.left.size()) <= steepest(750) + kClick);
+  // The level holds through every pass.
+  for (size_t at = 1000; at + 1000 <= f.left.size(); at += 1000) {
+    AUD_CHECK_NEAR(peak(f.left, at, at + 1000), kLevel, 0.001);
+  }
+  AUD_CHECK(f.left.size() > moved);
+}
+
+AUD_TEST(a_held_voice_fades_its_loop_over_the_new_crossfade) {
+  // A low level up to frame 10,000 and a high one behind it: at each end of
+  // the loop the voice fades from the high level to the low one, over the
+  // frames of the crossfade.
+  std::vector<float> samples(24000, 0.1f);
+  std::fill(samples.begin() + 10000, samples.end(), 0.5f);
+  Playing p(samples, "loop_mode=loop_continuous loop_start=8000 loop_end=15999 "
+                     "loop_crossfade=0.002");
+  Fixture& f = p.f;
+  // The frames between the two levels in the pass of 8,000 frames from `from`
+  // on.
+  const float low = 0.1f * kLevel / 0.5f;
+  const auto fadeFrames = [&](size_t from) {
+    int count = 0;
+    for (size_t i = from; i < from + 8000; ++i) {
+      if (f.left[i] > 1.02f * low && f.left[i] < 0.98f * kLevel) count += 1;
+    }
+    return count;
+  };
+  f.renderOffline(20480);
+  p.send("/region0/loop_crossfade", {floatArg(0.02f)});
+  f.renderOffline(20480);
+  // 96 frames before, 960 after; the S curve is flat at both ends, where it
+  // comes within 2 % of a level early.
+  const int before = fadeFrames(12000);
+  const int after = fadeFrames(28000);
+  AUD_CHECK(before > 60 && before <= 96);
+  AUD_CHECK(after > 600 && after <= 960);
+}
+
+AUD_TEST(offset_and_end_change_the_next_note_and_not_the_held_one) {
+  // The level of the ramp tells the frame of the file.
+  std::vector<float> ramp(48000);
+  for (size_t i = 0; i < ramp.size(); ++i) ramp[i] = 0.5f * static_cast<float>(i) / 48000.0f;
+  Playing untouched(ramp, "");
+  Playing p(ramp, "");
+  Playing fresh(ramp, "offset=10000 end=30000");
+  p.f.renderOffline(4096);
+  p.send("/region0/offset", {int32Arg(10000)});
+  p.send("/region0/end", {int32Arg(30000)});
+  p.f.renderOffline(50000);
+  untouched.f.renderOffline(4096);
+  untouched.f.renderOffline(50000);
+  AUD_CHECK(p.f.left == untouched.f.left);
+  AUD_CHECK(peak(p.f.left, 40000, 48000) > 0.8f * kLevel);
+  // The next note plays like one of an instrument with the two opcodes.
+  p.f.noteOff(p.node, 69);
+  p.f.renderOffline(9600);
+  p.f.left.clear();
+  p.f.noteOn(p.node, 69);
+  p.f.renderOffline(24000);
+  fresh.f.renderOffline(24000);
+  AUD_CHECK(p.f.left == fresh.f.left);
+  AUD_CHECK(peak(p.f.left, 19000, 19900) > 0.5f * kLevel);
+  AUD_CHECK(peak(p.f.left, 21000, 24000) < 1e-4f);
+}
+
+AUD_TEST(a_loop_that_ends_behind_a_voice_takes_it_at_once) {
+  // The voice is past the end of the new loop: it goes back by whole loops
+  // with the next block, not at the end of the old one. `end` cuts a loop
+  // like `loop_range`.
+  for (const bool byEnd : {false, true}) {
+    Playing p(twoTones(), "loop_mode=loop_continuous loop_start=0 loop_end=47999");
+    Fixture& f = p.f;
+    f.renderOffline(20480);
+    AUD_CHECK(ask(f, p.node, "/voice0/source_position").ints.front() > 20000);
+    if (byEnd) {
+      p.send("/region0/end", {int32Arg(6399)});
+    } else {
+      p.send("/region0/loop_range", {int32Arg(0), int32Arg(6399)});
+    }
+    f.renderOffline(256);
+    AUD_CHECK(ask(f, p.node, "/voice0/source_position").ints.front() <= 6399);
+    f.renderOffline(12800);
+    AUD_CHECK(ask(f, p.node, "/voice0/source_position").ints.front() <= 6399);
+  }
+}
+
+AUD_TEST(a_region_triggered_by_the_release_plays_at_the_note_off) {
+  TempFolder folder;
+  Fixture f;
+  const int32_t node = f.sampler();
+  const std::string text = loopInstrument(folder, "held", 375) +
+                           loopInstrument(folder, "off", 1500, "trigger=release");
+  AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"), text));
+  f.renderOffline(256);
+  f.noteOn(node, 69);
+  f.renderOffline(9600);
+  AUD_CHECK_NEAR(frequencyOf(f.left, since(f, 9600, 2400), f.left.size()), 375.0, 1.0);
+  f.noteOff(node, 69);
+  f.renderOffline(9600);
+  AUD_CHECK_NEAR(frequencyOf(f.left, since(f, 9600, 4800), f.left.size()), 1500.0, 1.0);
+  AUD_CHECK(peak(f.left, since(f, 9600, 4800), f.left.size()) > 0.5f * kLevel);
+}
+
+// ############################################################################
 // The transport
 
 AUD_TEST(follows_the_tempo_of_the_transport) {
