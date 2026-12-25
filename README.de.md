@@ -489,12 +489,35 @@ sich nichts.
 
   | Grund       | Die Nachricht                                              |
   | ----------- | ---------------------------------------------------------- |
-  | `refused`   | hat einen Blob, zwei Strings, einen String von mehr als 64 Bytes oder mehr als vier Argumente |
+  | `refused`   | hat einen Blob, zwei Strings, einen String von mehr als 64 Bytes oder mehr als vier Argumente, oder setzt einen Opcode auf jeder Region, der nur pro Region gesetzt wird |
   | `unmatched` | hat einen Pfad, den sfizz mit diesen Typen nicht kennt, z. B. eine Ganzzahl, wo sfizz eine Gleitkommazahl erwartet, oder ein Wort, das ihr Opcode nicht kennt |
   | `index`     | nennt eine Region, ein Filter, eine Hüllkurve, einen Controller oder ein anderes Teil, das nicht da ist |
 
   Ohne Instrument antwortet nichts; die Nachricht zählt nur.
 - Der Fork verwirft die Nachrichten, die seine Regionen wachsen ließen.
+- Eine Nachricht unterhalb von `/regions/` setzt einen Opcode auf jeder
+  Region des Instruments: `/regions/ampeg_release f 0.5`. Sie nimmt die
+  Opcodes der Lautstärke-Hüllkurve (`ampeg_...`), der Filter-Hüllkurve
+  (`fileg_...`) und der ersten zwei Filter (`filter0/...`, `filter1/...`),
+  mit den Typen von `/region<N>/`. Eine Region ohne dieses Filter oder diese
+  Hüllkurve wird übergangen. Alle Regionen eines Instruments mit 2.000 davon
+  nehmen das Release in 6,5 µs auf einem Mac mit Apple-Chip, von den 3.750 µs
+  eines Blocks von 180 Frames.
+- Was eine Nachricht ändert, erreicht eine Note, die klingt, oder die nächste:
+
+  | Opcode                          | Erreicht                              |
+  | ------------------------------- | ------------------------------------- |
+  | `loop_range`, `loop_crossfade`, `loop_mode`, `loop_count` | die klingende Note, bei ihrem nächsten Durchlauf |
+  | `offset`, `end`                 | die nächste Note                      |
+  | `ampeg_...`, `fileg_...`        | die nächste Note; auch die klingende, wenn `ampeg_dynamic` oder `fileg_dynamic` an war, als sie begann |
+  | Cutoff, Resonanz, Typ eines Filters | die nächste Note                  |
+
+  Ein Loop, der so verschoben wird, dass er vor der Position einer Stimme
+  endet, holt die Stimme sofort um ganze Loops und ohne seinen Crossfade
+  zurück, was klicken kann. Eine dynamische Hüllkurve nimmt neue Zeiten und
+  Pegel in den Abschnitten, die laufen oder noch kommen; hat sie ihr Sustain
+  erreicht, bleibt sie bis zum Release auf diesem Pegel. Sie kostet eine
+  Stimme eine Berechnung mehr pro Stück eines Blocks.
 
 ### Der Fork von sfizz
 
@@ -629,7 +652,8 @@ node scripts/test-native.js
   (linear, Hermite, gefensterter Sinc mit 8 Punkten), nach Hüllkurve
   (ADSR, Flex-EG), mit Mono- und Stereo-Samples, mit und ohne bewegtes
   Pitch Bend, daraus die Kosten pro Stimme und den festen Teil eines
-  Blocks, und den Start eines Bursts von 10 Note-ons. Er schlägt fehl,
+  Blocks, den Start eines Bursts von 10 Note-ons und eine Nachricht, die das
+  Release auf 2.000 Regionen setzt. Er schlägt fehl,
   wenn die Renders beider um mehr als 1e-5 des Vollausschlags abweichen
   (sampler-007); mit `UPDATE_GOLDENS=1` schreibt er das Golden mit dem
   Fork von vorher. `--bench --android[=<adb serial>]` baut beide für arm64-v8a

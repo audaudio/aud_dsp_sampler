@@ -1569,6 +1569,182 @@ AUD_TEST(a_region_triggered_by_the_release_plays_at_the_note_off) {
 }
 
 // ############################################################################
+// A message for every region (ticket sampler_messages)
+
+namespace {
+
+// What a held note and its release sound like when a message reaches the
+// node under it, and the note behind it.
+struct TwoNotes {
+  std::vector<float> held;
+  std::vector<float> next;
+};
+
+TwoNotes playTwoNotes(const std::string& opcodes, const char* path = nullptr,
+                      const std::vector<AudMessageArg>& args = {}) {
+  Playing p(sine(375, 1.0), "loop_mode=loop_continuous loop_start=0 loop_end=47999 " + opcodes);
+  p.f.renderOffline(9600);
+  if (path != nullptr) p.send(path, args);
+  p.f.renderOffline(9600);
+  p.f.noteOff(p.node, 69);
+  p.f.renderOffline(19200);
+  AUD_CHECK(replies(p.f).empty());
+  TwoNotes notes;
+  notes.held = p.f.left;
+  p.f.left.clear();
+  p.f.noteOn(p.node, 69);
+  p.f.renderOffline(9600);
+  p.f.noteOff(p.node, 69);
+  p.f.renderOffline(19200);
+  notes.next = p.f.left;
+  return notes;
+}
+
+AudMessageArg trueArg() {
+  AudMessageArg arg{};
+  arg.type = AUD_ARG_TRUE;
+  return arg;
+}
+
+}  // namespace
+
+AUD_TEST(sets_an_opcode_on_every_region) {
+  TempFolder folder;
+  Fixture f;
+  const int32_t node = f.sampler();
+  const std::string text =
+      loopInstrument(folder, "a", 375, "key=60 cutoff=1000 cutoff2=2000 ampeg_release_cc20=1") +
+      loopInstrument(folder, "b", 375, "key=61 cutoff=1000 fileg_attack=0.1 fileg_depth=100") +
+      loopInstrument(folder, "c", 375, "key=62");
+  AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"), text));
+  f.renderOffline(256);
+  const auto set = [&](const char* path, const std::vector<AudMessageArg>& args) {
+    AUD_CHECK(sendMessage(f, node, path, args) == AUD_OK);
+    f.renderOffline(256);
+    AUD_CHECK(replies(f).empty());
+  };
+  set("/regions/ampeg_release", {floatArg(0.25f)});
+  AUD_CHECK_NEAR(numberOf(f, node, "/region0/ampeg_release"), 0.25, 1e-6);
+  AUD_CHECK_NEAR(numberOf(f, node, "/region1/ampeg_release"), 0.25, 1e-6);
+  AUD_CHECK_NEAR(numberOf(f, node, "/region2/ampeg_release"), 0.25, 1e-6);
+  set("/regions/ampeg_dynamic", {trueArg()});
+  AUD_CHECK(ask(f, node, "/region2/ampeg_dynamic").tags == "T");
+  set("/regions/ampeg_dynamic", {wordArg("off")});
+  AUD_CHECK(ask(f, node, "/region2/ampeg_dynamic").tags == "F");
+  // Regions without the filter, the envelope or the controller are passed
+  // over, and get none.
+  set("/regions/filter0/cutoff", {floatArg(500.0f)});
+  set("/regions/filter1/cutoff", {floatArg(700.0f)});
+  set("/regions/filter1/type", {wordArg("hpf_2p")});
+  AUD_CHECK_NEAR(numberOf(f, node, "/region0/filter0/cutoff"), 500.0, 1e-3);
+  AUD_CHECK_NEAR(numberOf(f, node, "/region0/filter1/cutoff"), 700.0, 1e-3);
+  AUD_CHECK(ask(f, node, "/region0/filter1/type").texts.front() == "hpf_2p");
+  AUD_CHECK_NEAR(numberOf(f, node, "/region1/filter0/cutoff"), 500.0, 1e-3);
+  AUD_CHECK(ask(f, node, "/region1/filter1/cutoff").path == "/error");
+  AUD_CHECK(ask(f, node, "/region2/filter0/cutoff").path == "/error");
+  set("/regions/fileg_attack", {floatArg(0.5f)});
+  AUD_CHECK(ask(f, node, "/region0/fileg_attack").tags == "N");
+  AUD_CHECK_NEAR(numberOf(f, node, "/region1/fileg_attack"), 0.5, 1e-6);
+  set("/regions/ampeg_release_cc20", {floatArg(2.0f)});
+  AUD_CHECK_NEAR(numberOf(f, node, "/region0/ampeg_release_cc20"), 2.0, 1e-6);
+  AUD_CHECK(f.stats().messages_dropped == 0);
+}
+
+AUD_TEST(refuses_what_is_set_per_region_only) {
+  TempFolder folder;
+  Fixture f;
+  const int32_t node = f.sampler();
+  AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"),
+                          loopInstrument(folder, "a", 375, "cutoff=1000")));
+  f.renderOffline(256);
+  const auto fails = [&](const std::string& path, const std::vector<AudMessageArg>& args,
+                         const std::string& tags, const std::string& reason) {
+    AUD_CHECK(sendMessage(f, node, path.c_str(), args) == AUD_OK);
+    f.renderOffline(256);
+    const std::vector<Reply> answers = replies(f);
+    AUD_CHECK(answers.size() == 1 && isError(answers.front(), path, tags, reason));
+  };
+  fails("/regions/loop_range", {int32Arg(0), int32Arg(1000)}, "ii", "refused");
+  fails("/regions/volume", {floatArg(-3.0f)}, "f", "refused");
+  fails("/regions/pitcheg_attack", {floatArg(1.0f)}, "f", "refused");
+  fails("/regions/filter2/cutoff", {floatArg(1000.0f)}, "f", "refused");
+  fails("/regions/", {floatArg(1.0f)}, "f", "refused");
+  // No setter of a region, wrong types, a question to all of them, a word no
+  // opcode knows, a path longer than any.
+  fails("/regions/ampeg_nothing", {floatArg(1.0f)}, "f", "unmatched");
+  fails("/regions/ampeg_attack", {int32Arg(1)}, "i", "unmatched");
+  fails("/regions/ampeg_attack", {}, "", "unmatched");
+  fails("/regions/filter0/type", {wordArg("nonsense")}, "s", "unmatched");
+  fails("/regions/ampeg_" + std::string(70, 'x'), {floatArg(1.0f)}, "f", "unmatched");
+  AUD_CHECK(ask(f, node, "/region0/filter0/type").texts.front() == "lpf_2p");
+}
+
+AUD_TEST(envelopes_and_filters_reach_the_next_note_and_not_the_held_one) {
+  // Each row of the table of the README: the held note sounds as if nothing
+  // had come, the next one like that of an instrument with the new value.
+  struct Row {
+    const char* base;
+    const char* path;
+    float value;
+    const char* changed;
+  };
+  const std::vector<Row> rows = {
+      {"ampeg_release=0.3", "/regions/ampeg_release", 0.05f, "ampeg_release=0.05"},
+      {"ampeg_attack=0.01", "/regions/ampeg_attack", 0.1f, "ampeg_attack=0.1"},
+      {"cutoff=300 fileg_depth=2400 fileg_decay=0.1 fileg_sustain=20", "/regions/fileg_sustain",
+       90.0f, "cutoff=300 fileg_depth=2400 fileg_decay=0.1 fileg_sustain=90"},
+      {"cutoff=300", "/regions/filter0/cutoff", 2000.0f, "cutoff=2000"},
+      {"cutoff=300", "/regions/filter0/resonance", 12.0f, "cutoff=300 resonance=12"},
+  };
+  for (const Row& row : rows) {
+    const TwoNotes untouched = playTwoNotes(row.base);
+    const TwoNotes sent = playTwoNotes(row.base, row.path, {floatArg(row.value)});
+    const TwoNotes changed = playTwoNotes(row.changed);
+    AUD_CHECK(sent.held == untouched.held);
+    AUD_CHECK(sent.next == changed.next);
+    AUD_CHECK(sent.next != untouched.next);
+  }
+}
+
+AUD_TEST(a_dynamic_envelope_reaches_the_held_note) {
+  // The release of 2 s, shortened to 20 ms under the held note: it ends in
+  // time only when the envelope was made dynamic before the note.
+  for (const bool dynamic : {false, true}) {
+    TempFolder folder;
+    Fixture f;
+    const int32_t node = f.sampler();
+    AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"),
+                            loopInstrument(folder, "a", 375, "ampeg_release=2")));
+    f.renderOffline(256);
+    if (dynamic) AUD_CHECK(sendMessage(f, node, "/regions/ampeg_dynamic", {trueArg()}) == AUD_OK);
+    f.renderOffline(256);
+    f.noteOn(node, 69);
+    f.renderOffline(9600);
+    AUD_CHECK(message(f, node, "/regions/ampeg_release", {0.02f}) == AUD_OK);
+    f.renderOffline(256);
+    f.noteOff(node, 69);
+    f.renderOffline(4800);
+    const float rest = peak(f.left, since(f, 4800, 2400), f.left.size());
+    AUD_CHECK(dynamic ? rest < 1e-4f : rest > 0.5f * kLevel);
+    AUD_CHECK(replies(f).empty());
+  }
+  // The filter envelope: a shorter decay closes the filter under the note
+  // while it decays.
+  const auto held = [&](const std::string& opcodes, const char* path, float value) {
+    return playTwoNotes("cutoff=300 fileg_depth=2400 " + opcodes, path, {floatArg(value)}).held;
+  };
+  const std::string decaying = "fileg_decay=20 fileg_sustain=0";
+  const std::vector<float> open = held(decaying, nullptr, 0.0f);
+  AUD_CHECK(held(decaying, "/regions/fileg_decay", 0.05f) == open);
+  const std::vector<float> closed =
+      held(decaying + " fileg_dynamic=1", "/regions/fileg_decay", 0.05f);
+  AUD_CHECK(peak(open, 14400, 19200) > 1.2f * peak(closed, 14400, 19200));
+  // An envelope that reached its sustain stays there, dynamic or not.
+  const std::string sustaining = "fileg_decay=0.05 fileg_sustain=20 fileg_dynamic=1";
+  AUD_CHECK(held(sustaining, "/regions/fileg_sustain", 100.0f) == held(sustaining, nullptr, 0.0f));
+}
+
+// ############################################################################
 // The transport
 
 AUD_TEST(follows_the_tempo_of_the_transport) {

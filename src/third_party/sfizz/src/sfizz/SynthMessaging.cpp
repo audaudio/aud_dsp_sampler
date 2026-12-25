@@ -12,18 +12,59 @@
 // message. The setters of sw_label, sw_up, sw_down and sw_previous that take
 // a word are gone: the first copied it into a string on the audio thread, the
 // others read the address of the word as the number of a key. Those that take
-// the number of a key stay.
+// the number of a key stay. A message below /regions/ sets one opcode of the
+// amplitude envelope, of the filter envelope or of the first two filters on
+// every region.
 
 #include "Defaults.h"
 #include "Region.h"
 #include "SynthMessagingHelper.hpp"
+#include <cstring>
 
 namespace sfz {
+
+namespace {
+
+constexpr char kRegionsHead[] = "/regions/";
+constexpr size_t kRegionsHeadSize = sizeof(kRegionsHead) - 1;
+// Where the head of one region, "/region0/", has its index.
+constexpr size_t kRegionIndexAt = 7;
+// The bytes of a path below /regions/ with its end; no setter has a longer one.
+constexpr size_t kMaxRegionsPath = 64;
+
+// Whether a message may set an opcode, the path behind /regions/, on every
+// region.
+bool setsEveryRegion(const char* opcode)
+{
+    for (const char* head : { "ampeg_", "fileg_", "filter0/", "filter1/" }) {
+        if (strncmp(opcode, head, strlen(head)) == 0)
+            return true;
+    }
+    return false;
+}
+
+} // namespace
 
 sfz::Synth::MessageResult sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args)
 {
     Impl& impl = *impl_;
-    MessagingHelper m {client, delay, path, sig, args, impl};
+
+    // A message to every region matches as one to region 0, of the same length.
+    char everyRegionPath[kMaxRegionsPath];
+    const bool everyRegion = strncmp(path, kRegionsHead, kRegionsHeadSize) == 0;
+    if (everyRegion) {
+        if (!setsEveryRegion(path + kRegionsHeadSize))
+            return MessageResult::Refused;
+        // Without an argument it would ask every region.
+        const size_t length = strlen(path);
+        if (sig[0] == '\0' || length >= kMaxRegionsPath)
+            return MessageResult::Unmatched;
+        memcpy(everyRegionPath, path, length + 1);
+        everyRegionPath[kRegionIndexAt] = '0';
+        path = everyRegionPath;
+    }
+
+    MessagingHelper m {client, delay, path, sig, args, impl, everyRegion};
     using ModParam = MessagingHelper::ModParam;
 
     switch (hashMessagePath(path, sig)) {

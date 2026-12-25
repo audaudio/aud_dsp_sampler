@@ -19,7 +19,7 @@
 // Ticket 31: a load fails when an #include names a file it cannot read;
 // getMissingIncludes() names them.
 // Ticket sampler_messages: dispatchMessage() returns what became of the
-// message.
+// message, and one below /regions/ sets every region.
 
 #pragma once
 #include "AudioSpan.h"
@@ -821,6 +821,8 @@ public:
                    //!< opcode does not know the word
         Missing, //!< the path names a region, a filter, a controller or
                  //!< another part that is not there
+        Refused, //!< a message below /regions/ to an opcode that is set per
+                 //!< region only
         Done, //!< the synth took the message
     };
 
@@ -828,8 +830,13 @@ public:
      * @brief Dispatch the incoming message to the synth engine
      * @since 1.0.0
      *
-     * An unmatched message and one to a missing part change nothing and have
-     * no answer.
+     * An unmatched or refused message and one to a missing part change nothing
+     * and have no answer.
+     *
+     * A message below `/regions/` sets one opcode on every region, as the same
+     * message below `/region<N>/` does on one: `ampeg_...`, `fileg_...`,
+     * `filter0/...` and `filter1/...`. A region without that filter, envelope
+     * or controller is passed over.
      *
      * @param client       The client sending the message.
      * @param delay        The delay of the message in the block, in samples.

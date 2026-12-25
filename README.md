@@ -461,12 +461,33 @@ changes.
 
   | Reason      | The message                                                |
   | ----------- | ---------------------------------------------------------- |
-  | `refused`   | has a blob, two strings, a string of more than 64 bytes or more than four arguments |
+  | `refused`   | has a blob, two strings, a string of more than 64 bytes or more than four arguments, or sets an opcode on every region that is set per region only |
   | `unmatched` | has a path sfizz does not know with these types, e.g. an integer where sfizz expects a float, or a word its opcode does not know |
   | `index`     | names a region, a filter, an envelope, a controller or another part that is not there |
 
   Without an instrument nothing answers; the message only counts.
 - The fork drops the messages that would grow its regions.
+- A message below `/regions/` sets one opcode on every region of the
+  instrument: `/regions/ampeg_release f 0.5`. It takes the opcodes of the
+  amplitude envelope (`ampeg_...`), of the filter envelope (`fileg_...`) and
+  of the first two filters (`filter0/...`, `filter1/...`), with the types of
+  `/region<N>/`. A region without that filter or envelope is passed over.
+  Every region of an instrument with 2,000 of them takes the release in 6.5 µs
+  on an Apple silicon Mac, of the 3,750 µs of a block of 180 frames.
+- What a message changes reaches a note that sounds, or the next one:
+
+  | Opcode                          | Reaches                               |
+  | ------------------------------- | ------------------------------------- |
+  | `loop_range`, `loop_crossfade`, `loop_mode`, `loop_count` | the note that sounds, at its next pass |
+  | `offset`, `end`                 | the next note                         |
+  | `ampeg_...`, `fileg_...`        | the next note; the one that sounds too if `ampeg_dynamic` or `fileg_dynamic` was on when it started |
+  | cutoff, resonance, type of a filter | the next note                     |
+
+  A loop that is moved so that it ends before the position of a voice takes
+  the voice back by whole loops at once and without its crossfade, which may
+  click. A dynamic envelope takes new times and levels in the stages that are
+  still to come or run; one that reached its sustain stays at that level until
+  the release. It costs a voice one more calculation per chunk of a block.
 
 ### The fork of sfizz
 
@@ -589,7 +610,8 @@ node scripts/test-native.js
   and 32 held notes by interpolation (linear, Hermite, the windowed sinc of
   8 points), by envelope (ADSR, flex EG), on mono and stereo samples, with
   and without a moving pitch bend, from these the cost per voice and the
-  fixed part of a block, and the start of a burst of 10 note-ons. It fails
+  fixed part of a block, the start of a burst of 10 note-ons, and a message
+  that sets the release on 2,000 regions. It fails
   when the renders of both differ by more than 1e-5 of full scale
   (sampler-007); with `UPDATE_GOLDENS=1` it writes the golden with the fork
   of before. `--bench --android[=<adb serial>]` builds both for arm64-v8a with

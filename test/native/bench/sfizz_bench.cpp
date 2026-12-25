@@ -25,6 +25,10 @@
 // voices start at once, as the app's stress test does every 250 ms,
 // against a block of the same voices without note-ons.
 //
+// Ticket sampler_messages adds one message that sets the release on every
+// region of an instrument with 2,000 of them, alone and with the block of 180
+// frames it comes with.
+//
 // Usage: sfizz_bench <folder>
 //
 // Prints a line `AUD_BENCH {"name": ..., "ns": ...}` per measurement and
@@ -483,6 +487,40 @@ int main(int argc, char** argv)
         report("idle synth 180 frames", synthsNs(idle, 0));
         synths.push_back(std::move(idle.front()));
         report("4 synths 180 frames, 3 play, 1 idle", synthsNs(synths, 3));
+    }
+
+    // One message for the 2,000 regions of an instrument.
+    {
+        constexpr int kRegions = 2000;
+        std::string regions;
+        for (int i = 0; i < kRegions; ++i)
+            regions += "<region> sample=*sine key=" + std::to_string(i % 128) + "\n";
+        sfz::Synth synth;
+        synth.setSampleRate(48000);
+        synth.setSamplesPerBlock(sfizz_app::kBlockFrames);
+        if (!synth.loadSfzString(folder + "/regions.sfz", regions) || synth.getNumRegions() != kRegions) {
+            std::fprintf(stderr, "Could not load the %d regions\n", kRegions);
+            return 1;
+        }
+        std::vector<float> left(sfizz_app::kBlockFrames);
+        std::vector<float> right(sfizz_app::kBlockFrames);
+        float* channels[2] = { left.data(), right.data() };
+        const auto render = [&] {
+            synth.renderBlock(sfz::AudioSpan<float>(channels, 2, 0, sfizz_app::kBlockFrames));
+        };
+        sfz::Client client(nullptr);
+        sfizz_arg_t release;
+        release.f = 0.1f;
+        const auto send = [&] {
+            release.f = release.f < 1.0f ? release.f + 1e-3f : 0.1f;
+            synth.dispatchMessage(client, 0, "/regions/ampeg_release", "f", &release);
+        };
+        report("release on 2000 regions, the message", nsPerCall(send));
+        report("release on 2000 regions, its block of 180 frames", nsPerCall([&] {
+            send();
+            render();
+        }));
+        report("release on 2000 regions, a block without", nsPerCall(render));
     }
 
     // The voice loop, every variant without the pitch bend, and with it

@@ -253,3 +253,7 @@ message it sends to a synth.
   `sw_down` and `sw_previous` with a word are gone: the first copied the word
   into a string on the audio thread, the others read its address as the number
   of a key. The number of a key still sets the last three.
+- The same files: a message below `/regions/` sets one opcode on every region
+  at once: `ampeg_...`, `fileg_...`, `filter0/...` and `filter1/...`, with the
+  setters of one region. A region without that filter, envelope or controller
+  is passed over; another opcode is refused.

@@ -8,10 +8,11 @@
 - Take 32-bit integers where sfizz counts in 64 bits
 - Answer the messages the sampler does not take
 - Test what a voice that sounds follows
+- Set an opcode on every region with one message
 
-A loop range and a crossfade reach a held voice; offset and end the next note
-A region with trigger=release plays at the note off
-A golden of a loop that moves under a held note
+/regions/ takes ampeg_, fileg_, filter0/ and filter1/; another opcode is refused
+Test what reaches the note that sounds and what the next one
+Measure the message on 2,000 regions
 Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic.com)
 
 ## 1.0.1 - 2026-12-25

@@ -36,7 +36,8 @@ constexpr size_t kMaxWordBytes = 64;
 constexpr const char* kErrorPath = "/error";
 constexpr size_t kMaxErrorPathBytes = 96;
 constexpr uint32_t kMaxErrorTags = 32;
-// Not a message for sfizz: a blob, a second or a long word, too many arguments.
+// Not a message for sfizz: a blob, a second or a long word, too many
+// arguments; or an opcode sfizz does not set on every region at once.
 constexpr const char* kErrorRefused = "refused";
 // No path of sfizz with these types, or a word its opcode does not know.
 constexpr const char* kErrorUnmatched = "unmatched";
@@ -956,6 +957,7 @@ void dispatchMessage(Node& node, sfz::Synth& synth, const AudEvent& event) {
   }
   if (result == Result::Unmatched) answerError(node, *message, kErrorUnmatched);
   if (result == Result::Missing) answerError(node, *message, kErrorIndex);
+  if (result == Result::Refused) answerError(node, *message, kErrorRefused);
 }
 
 // An event for the synth that plays: a controller, a note, a message.

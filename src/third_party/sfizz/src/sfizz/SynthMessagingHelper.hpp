@@ -7,7 +7,8 @@
 // whether the part of the instrument it names is there. A word an opcode does
 // not know leaves the value as it is instead of setting the default, and a
 // message to an envelope a region does not have adds none, which nothing
-// would have rendered.
+// would have rendered. A helper for every region runs the setter of one region
+// on all of them.
 
 #pragma once
 
@@ -68,13 +69,16 @@ static constexpr unsigned maxIndices = 8;
 
 class MessagingHelper {
 public:
-    MessagingHelper(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args, Synth::Impl& impl)
+    // With `everyRegion` a setter below /region<N>/ sets every region,
+    // whatever the index in the path.
+    MessagingHelper(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args, Synth::Impl& impl, bool everyRegion = false)
         : client(client)
         , impl(impl)
         , delay(delay)
         , path(path)
         , sig(sig)
         , request_args(args)
+        , everyRegion_(everyRegion)
     {
     }
 
@@ -116,8 +120,13 @@ public:
     // What became of the message.
     Synth::MessageResult result() const { return result_; }
 
-    // Notes that the message names a part that is not there.
-    void noteMissing() { result_ = Synth::MessageResult::Missing; }
+    // Notes that the message names a part that is not there. A message to
+    // every region passes over those without it.
+    void noteMissing()
+    {
+        if (!everyRegion_)
+            result_ = Synth::MessageResult::Missing;
+    }
 
     // These are the reply/reply2 overloads for the (almost) concrete types, that should
     // translate to actual calls to the client.receive(...) method.
@@ -520,9 +529,10 @@ public:
     template <class T, class F, class... Args>
     void dispatch(F&& f, T FilterDescription::*member, Args&&... args)
     {
-        if (auto region = getRegion())
-            if (auto filter = getFilter(*region))
-                inv::invoke(std::forward<F>(f), this, (*filter).*member, std::forward<Args>(args)...);
+        forRegions([&](Region& region) {
+            if (auto filter = getFilter(region))
+                inv::invoke(f, this, (*filter).*member, std::forward<Args>(args)...);
+        });
     }
 
     template <class T, class F, class... Args>
@@ -543,8 +553,9 @@ public:
     template <class T, class F, class... Args>
     void dispatch(F&& f, T Region::*member, Args&&... args)
     {
-        if (auto region = getRegion())
-            inv::invoke(std::forward<F>(f), this, (*region).*member, std::forward<Args>(args)...);
+        forRegions([&](Region& region) {
+            inv::invoke(f, this, region.*member, std::forward<Args>(args)...);
+        });
     }
 
     template <class T, class F, class... Args>
@@ -735,6 +746,20 @@ public:
     }
 
 private:
+    // Calls `set` with the region the path names, or with every region. What
+    // the setters forward to it are pointers to members, specs and numbers,
+    // which every call may forward again.
+    template <class F>
+    void forRegions(F&& set)
+    {
+        if (everyRegion_) {
+            for (const auto& layer : impl.layers_)
+                set(layer->getRegion());
+        } else if (Region* region = getRegion()) {
+            set(*region);
+        }
+    }
+
     std::nullptr_t missing()
     {
         noteMissing();
@@ -748,6 +773,7 @@ private:
     const char* path;
     const char* sig;
     const sfizz_arg_t* request_args;
+    bool everyRegion_ { false };
     Synth::MessageResult result_ { Synth::MessageResult::Unmatched };
 };
 
