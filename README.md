@@ -283,9 +283,8 @@ changes.
 - Of MIDI 2.0 the node takes notes, control changes, pitch bend, channel
   and poly pressure and program changes; the other per-note messages have
   no counterpart in sfizz and count as `AUD_ERROR_UNSUPPORTED`
-- A message with a string or a blob argument, or with more than four
-  arguments, is refused, since sfizz would copy or parse it on the audio
-  thread
+- A message with a blob, with two strings, with one of more than 64 bytes or
+  with more than four arguments is refused: no path of sfizz takes it
 - SFZ instruments are trusted input: an SFZ file can `#include` or play any
   file the app can read; the sandbox of the app bounds what it reaches
 - A sample with more than 2^31 - 1 frames, or one that is neither mono nor
@@ -448,10 +447,26 @@ changes.
   `/graph/1/node/2/msg/region0/ampeg_attack f 0.1` becomes sfizz's
   `/region0/ampeg_attack`. sfizz answers on the audio thread through the
   engine, and `AudGraph.messages` delivers the answers.
-- A message with a string or a blob argument, or with more than four
-  arguments, is refused and counts as `AUD_ERROR_UNSUPPORTED`, since sfizz
-  would copy or parse it on the audio thread. The fork drops the messages
-  that would grow its regions.
+- An integer arrives as sfizz takes it: `offset`, `end`, `loop_range` and
+  their kin count in 64 bits, and a message with 32-bit integers that matches
+  no path goes to sfizz once more with 64-bit ones.
+- One string of at most 64 bytes passes, for the opcodes that take a word:
+  `loop_mode`, `trigger`, `off_mode`, the type of a filter, the switches.
+  `sw_label`, `sw_up`, `sw_down` and `sw_previous` take no word: sfizz
+  would copy it on the audio thread or read it as a number. The last three
+  take the number of a key.
+- A message that is not taken counts as `AUD_ERROR_UNSUPPORTED`, and the node
+  answers `/error` with three strings, the path (cut to 96 bytes), the type
+  tags and the reason:
+
+  | Reason      | The message                                                |
+  | ----------- | ---------------------------------------------------------- |
+  | `refused`   | has a blob, two strings, a string of more than 64 bytes or more than four arguments |
+  | `unmatched` | has a path sfizz does not know with these types, e.g. an integer where sfizz expects a float, or a word its opcode does not know |
+  | `index`     | names a region, a filter, an envelope, a controller or another part that is not there |
+
+  Without an instrument nothing answers; the message only counts.
+- The fork drops the messages that would grow its regions.
 
 ### The fork of sfizz
 

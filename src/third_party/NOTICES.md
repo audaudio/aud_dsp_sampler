@@ -245,4 +245,11 @@ message it sends to a synth.
 
 - `sfizz/src/sfizz/Synth.h`, `SynthMessaging.cpp`,
   `SynthMessagingHelper.hpp`: `dispatchMessage()` returns whether a path
-  with these argument types is known.
+  with these argument types is known, and whether the region, the filter, the
+  controller or another part it names is there. A word an opcode does not
+  know leaves the value as it is; it set the default before. A message to a
+  filter or pitch envelope that a region does not have adds none; it added
+  one that nothing rendered. The messages that set `sw_label`, `sw_up`,
+  `sw_down` and `sw_previous` with a word are gone: the first copied the word
+  into a string on the audio thread, the others read its address as the number
+  of a key. The number of a key still sets the last three.

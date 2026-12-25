@@ -817,7 +817,10 @@ public:
      * sampler_messages).
      */
     enum class MessageResult {
-        Unmatched, //!< no message has this path with these types
+        Unmatched, //!< no message has this path with these types, or its
+                   //!< opcode does not know the word
+        Missing, //!< the path names a region, a filter, a controller or
+                 //!< another part that is not there
         Done, //!< the synth took the message
     };
 
@@ -825,7 +828,8 @@ public:
      * @brief Dispatch the incoming message to the synth engine
      * @since 1.0.0
      *
-     * An unmatched message changes nothing and has no answer.
+     * An unmatched message and one to a missing part change nothing and have
+     * no answer.
      *
      * @param client       The client sending the message.
      * @param delay        The delay of the message in the block, in samples.

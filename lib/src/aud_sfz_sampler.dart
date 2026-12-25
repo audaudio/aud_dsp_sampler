@@ -20,8 +20,14 @@
 ///
 /// Messages to the node reach sfizz's message API (osc-001):
 /// `/graph/<g>/node/<n>/msg/region0/ampeg_attack f 0.1` becomes sfizz's
-/// `/region0/ampeg_attack`. A message with a string or a blob argument is
-/// refused, since sfizz would copy or parse it on the audio thread.
+/// `/region0/ampeg_attack`. An int arrives at sfizz as the 32 or 64 bits its
+/// path takes, and one string of at most 64 bytes passes, e.g. for
+/// `/region0/loop_mode`. A message the node does not take is answered with
+/// `/error` and three strings, its path, its type tags and the reason:
+/// `refused` for a blob, a second or a longer string or more than four
+/// arguments, `unmatched` when sfizz knows no such path with these types or
+/// not the word, `index` when the path names a region, a filter or another
+/// part that is not there.
 abstract final class AudSfzSampler {
   /// The type id of the node.
   static const String typeId = 'aud.sampler.sfz';

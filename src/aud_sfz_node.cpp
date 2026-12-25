@@ -29,6 +29,19 @@ namespace {
 constexpr uint32_t kLongestTail = AUD_TAIL_INFINITE - 1;
 // The arguments of a message to sfizz: no path of sfizz takes more.
 constexpr uint32_t kMaxMessageArgs = 4;
+// The bytes of the word a message to sfizz may carry.
+constexpr size_t kMaxWordBytes = 64;
+// What the node answers to a message it or sfizz does not take: the path, cut
+// to these bytes, the type tags, cut to these, and the reason.
+constexpr const char* kErrorPath = "/error";
+constexpr size_t kMaxErrorPathBytes = 96;
+constexpr uint32_t kMaxErrorTags = 32;
+// Not a message for sfizz: a blob, a second or a long word, too many arguments.
+constexpr const char* kErrorRefused = "refused";
+// No path of sfizz with these types, or a word its opcode does not know.
+constexpr const char* kErrorUnmatched = "unmatched";
+// The region, the filter or another part the path names is not there.
+constexpr const char* kErrorIndex = "index";
 // The arguments of an answer of sfizz the node passes on.
 constexpr uint32_t kMaxReplyArgs = 16;
 // The bytes of a MIDI message in an answer of sfizz.
@@ -832,11 +845,56 @@ void dispatchUmp(Node& node, sfz::Synth& synth, const AudEvent& event) {
   }
 }
 
+// A message that is not taken: counted as unsupported, which the engine
+// reports, and answered with kErrorPath, so that its sender learns which one
+// it was and why. The count survives a full queue of answers.
+void answerError(Node& node, const AudMessage& message, const char* reason) {
+  node.unsupported += 1;
+  char path[kMaxErrorPathBytes + 1];
+  size_t length = strnlen(message.path, kMaxErrorPathBytes + 1);
+  if (length > kMaxErrorPathBytes) {
+    // Not inside a character of UTF-8, whose further bytes are 10xxxxxx.
+    length = kMaxErrorPathBytes;
+    while (length > 0 && (static_cast<uint8_t>(message.path[length]) & 0xc0) == 0x80) length -= 1;
+  }
+  std::memcpy(path, message.path, length);
+  path[length] = '\0';
+  char tags[kMaxErrorTags + 1];
+  const uint32_t count = std::min(message.num_args, kMaxErrorTags);
+  for (uint32_t i = 0; i < count; ++i) tags[i] = static_cast<char>(message.args[i].type);
+  tags[count] = '\0';
+  AudMessageArg args[3];
+  const char* const texts[3] = {path, tags, reason};
+  for (int i = 0; i < 3; ++i) {
+    args[i] = AudMessageArg{};
+    args[i].struct_size = sizeof(AudMessageArg);
+    args[i].type = AUD_ARG_STRING;
+    args[i].value.s = texts[i];
+  }
+  const AudMessage answer{sizeof(AudMessage), 3, kErrorPath, args};
+  node.host->emit_message(node.host->host, &node, &answer);
+}
+
+// Whether a message is one for sfizz: no more arguments than any path of it
+// takes, no blob, which no path takes, and at most one word, which sfizz reads
+// without a copy.
+bool passes(const AudMessage& message) {
+  if (message.num_args > kMaxMessageArgs) return false;
+  uint32_t words = 0;
+  for (uint32_t i = 0; i < message.num_args; ++i) {
+    const AudMessageArg& arg = message.args[i];
+    if (arg.type == AUD_ARG_BLOB) return false;
+    if (arg.type != AUD_ARG_STRING) continue;
+    words += 1;
+    if (words > 1 || arg.value.s == nullptr) return false;
+    if (strnlen(arg.value.s, kMaxWordBytes + 1) > kMaxWordBytes) return false;
+  }
+  return true;
+}
+
 // A message of the engine (osc-001) reaches sfizz's message API; sfizz
-// answers through onReceive below, on this thread. sfizz's setters that
-// take a string or a blob assign strings and parse them, which allocates:
-// a message with such an argument, or with more arguments than any path
-// of sfizz takes, is counted as unsupported and reported.
+// answers through onReceive below, on this thread, and the node answers what
+// neither takes with an error.
 //
 // Setters of sfizz that count frames take integers of 64 bits, others 32: a
 // message with 32-bit integers that matches nothing goes to sfizz once more
@@ -844,16 +902,9 @@ void dispatchUmp(Node& node, sfz::Synth& synth, const AudEvent& event) {
 void dispatchMessage(Node& node, sfz::Synth& synth, const AudEvent& event) {
   const AudMessage* message = aud_event_message(&event);
   if (message == nullptr || message->path == nullptr) return;
-  if (message->num_args > kMaxMessageArgs) {
-    node.unsupported += 1;
+  if (!passes(*message)) {
+    answerError(node, *message, kErrorRefused);
     return;
-  }
-  for (uint32_t i = 0; i < message->num_args; ++i) {
-    const uint32_t type = message->args[i].type;
-    if (type == AUD_ARG_STRING || type == AUD_ARG_BLOB) {
-      node.unsupported += 1;
-      return;
-    }
   }
   char sig[kMaxMessageArgs + 1];
   sfizz_arg_t args[kMaxMessageArgs];
@@ -877,6 +928,9 @@ void dispatchMessage(Node& node, sfz::Synth& synth, const AudEvent& event) {
       case AUD_ARG_DOUBLE:
         args[i].d = arg.value.d;
         break;
+      case AUD_ARG_STRING:
+        args[i].s = arg.value.s;
+        break;
       case AUD_ARG_TRUE:
       case AUD_ARG_FALSE:
       case AUD_ARG_NIL:
@@ -890,14 +944,18 @@ void dispatchMessage(Node& node, sfz::Synth& synth, const AudEvent& event) {
   sig[count] = '\0';
   auto& client = *static_cast<sfz::Client*>(node.client);
   const int offset = static_cast<int>(event.sample_offset);
-  const auto result = synth.dispatchMessage(client, offset, message->path, sig, args);
-  if (result != sfz::Synth::MessageResult::Unmatched || !hasInt32) return;
-  for (uint32_t i = 0; i < count; ++i) {
-    if (sig[i] != AUD_ARG_INT32) continue;
-    sig[i] = AUD_ARG_INT64;
-    args[i].h = message->args[i].value.i;
+  using Result = sfz::Synth::MessageResult;
+  Result result = synth.dispatchMessage(client, offset, message->path, sig, args);
+  if (result == Result::Unmatched && hasInt32) {
+    for (uint32_t i = 0; i < count; ++i) {
+      if (sig[i] != AUD_ARG_INT32) continue;
+      sig[i] = AUD_ARG_INT64;
+      args[i].h = message->args[i].value.i;
+    }
+    result = synth.dispatchMessage(client, offset, message->path, sig, args);
   }
-  synth.dispatchMessage(client, offset, message->path, sig, args);
+  if (result == Result::Unmatched) answerError(node, *message, kErrorUnmatched);
+  if (result == Result::Missing) answerError(node, *message, kErrorIndex);
 }
 
 // An event for the synth that plays: a controller, a note, a message.

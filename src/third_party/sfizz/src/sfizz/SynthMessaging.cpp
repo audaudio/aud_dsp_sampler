@@ -9,7 +9,10 @@
 // gone. They grew the regions and the voices on the audio thread; an
 // instrument with more of them loads again on a worker thread.
 // Ticket sampler_messages: dispatchMessage() returns what became of the
-// message.
+// message. The setters of sw_label, sw_up, sw_down and sw_previous that take
+// a word are gone: the first copied it into a string on the audio thread, the
+// others read the address of the word as the number of a key. Those that take
+// the number of a key stay.
 
 #include "Defaults.h"
 #include "Region.h"
@@ -154,16 +157,12 @@ sfz::Synth::MessageResult sfz::Synth::dispatchMessage(Client& client, int delay,
             }
         } break;
         MATCH("/region&/sw_label", "") { m.reply(&Region::keyswitchLabel); } break;
-        MATCH("/region&/sw_label", "s") { m.set(&Region::keyswitchLabel); } break;
         MATCH("/region&/sw_up", "") { m.reply(&Region::upKeyswitch); } break;
         MATCH("/region&/sw_up", "i") { m.set(&Region::upKeyswitch, Default::key); } break;
-        MATCH("/region&/sw_up", "s") { m.set(&Region::upKeyswitch, Default::key); } break;
         MATCH("/region&/sw_down", "") { m.reply(&Region::downKeyswitch); } break;
         MATCH("/region&/sw_down", "i") { m.set(&Region::downKeyswitch, Default::key); } break;
-        MATCH("/region&/sw_down", "s") { m.set(&Region::downKeyswitch, Default::key); } break;
         MATCH("/region&/sw_previous", "") { m.reply(&Region::previousKeyswitch); } break;
         MATCH("/region&/sw_previous", "i") { m.set(&Region::previousKeyswitch, Default::key); } break;
-        MATCH("/region&/sw_previous", "s") { m.set(&Region::previousKeyswitch, Default::key); } break;
         MATCH("/region&/sw_vel", "") { m.reply(&Region::velocityOverride); } break;
         MATCH("/region&/sw_vel", "s") { m.set(&Region::velocityOverride, Default::velocityOverride); } break;
         MATCH("/region&/chanaft_range", "") { m.reply(&Region::aftertouchRange); } break;
@@ -437,8 +436,8 @@ sfz::Synth::MessageResult sfz::Synth::dispatchMessage(Client& client, int delay,
         MATCH("/region&/pitcheg_sustain_curvecc&", "i") { m.set(&Region::pitchEG, &EGDescription::ccSustain, ModParam::Curve, Default::egPercentMod); } break;
         MATCH("/region&/pitcheg_start_cc&", "f") { m.set(&Region::pitchEG, &EGDescription::ccStart, ModParam::Depth, Default::egPercentMod); } break;
         MATCH("/region&/pitcheg_start_curvecc&", "i") { m.set(&Region::pitchEG, &EGDescription::ccStart, ModParam::Curve, Default::egPercentMod); } break;
-        MATCH("/region&/pitcheg_dynamic", "T") { if (auto region = m.getRegion()) { if (region->pitchEG) { region->pitchEG->dynamic = true;} }  } break;
-        MATCH("/region&/pitcheg_dynamic", "F") { if (auto region = m.getRegion()) { if (region->pitchEG) { region->pitchEG->dynamic = false;} } } break;
+        MATCH("/region&/pitcheg_dynamic", "T") { if (auto region = m.getRegion()) { if (region->pitchEG) { region->pitchEG->dynamic = true; } else { m.noteMissing(); } } } break;
+        MATCH("/region&/pitcheg_dynamic", "F") { if (auto region = m.getRegion()) { if (region->pitchEG) { region->pitchEG->dynamic = false; } else { m.noteMissing(); } } } break;
         MATCH("/region&/pitcheg_dynamic", "s") { m.set(&Region::pitchEG, &EGDescription::dynamic, Default::egDynamic); } break;
         MATCH("/region&/note_polyphony", "") { m.reply(&Region::notePolyphony); } break;
         MATCH("/region&/note_polyphony", "i") { m.set(&Region::notePolyphony, Default::notePolyphony); } break;
@@ -483,12 +482,16 @@ sfz::Synth::MessageResult sfz::Synth::dispatchMessage(Client& client, int delay,
                 if (auto effectIdx = m.sindex(1))
                     if (effectIdx > 0 && effectIdx < ssize(region->gainToEffect))
                         m.reply(region->gainToEffect[*effectIdx], Default::effect);
+                    else
+                        m.noteMissing();
         } break;
         MATCH("/region&/effect&", "f") {
             if (auto region = m.getRegion())
                 if (auto effectIdx = m.sindex(1))
                     if (effectIdx > 0 && effectIdx < ssize(region->gainToEffect))
                         m.set(region->gainToEffect[*effectIdx], Default::effect);
+                    else
+                        m.noteMissing();
         } break;
         MATCH("/region&/filter&/cutoff", "") { m.reply(&FilterDescription::cutoff); } break;
         MATCH("/region&/filter&/cutoff", "f") { m.set(&FilterDescription::cutoff, Default::filterCutoff); } break;

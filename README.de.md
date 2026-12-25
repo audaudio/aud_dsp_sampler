@@ -293,9 +293,9 @@ sich nichts.
 - Von MIDI 2.0 nimmt der Knoten Noten, Control Changes, Pitch Bend, Channel-
   und Poly-Pressure und Programmwechsel; die übrigen Per-Note-Nachrichten
   haben in sfizz kein Gegenstück und zählen als `AUD_ERROR_UNSUPPORTED`
-- Eine Nachricht mit einem String- oder Blob-Argument oder mit mehr als
-  vier Argumenten wird abgelehnt, weil sfizz sie auf dem Audio-Thread
-  kopieren oder parsen würde
+- Eine Nachricht mit einem Blob, mit zwei Strings, mit einem von mehr als
+  64 Bytes oder mit mehr als vier Argumenten wird abgelehnt: Kein Pfad von
+  sfizz nimmt sie
 - SFZ-Instrumente sind vertrauenswürdige Eingaben: Eine SFZ-Datei kann jede
   Datei per `#include` einbinden oder spielen, die die App lesen kann; die
   Sandbox der App begrenzt, was sie erreicht
@@ -474,10 +474,27 @@ sich nichts.
   wird zu `/region0/ampeg_attack` von sfizz. sfizz antwortet auf dem
   Audio-Thread über die Engine, und `AudGraph.messages` liefert die
   Antworten.
-- Eine Nachricht mit einem String- oder Blob-Argument oder mit mehr als
-  vier Argumenten wird abgewiesen und zählt als `AUD_ERROR_UNSUPPORTED`,
-  da sfizz sie auf dem Audio-Thread kopieren oder parsen würde. Der Fork
-  verwirft die Nachrichten, die seine Regionen wachsen ließen.
+- Eine Ganzzahl kommt so an, wie sfizz sie nimmt: `offset`, `end`,
+  `loop_range` und ihresgleichen zählen in 64 Bit, und eine Nachricht mit
+  32-Bit-Ganzzahlen, die zu keinem Pfad passt, geht noch einmal mit
+  64-Bit-Ganzzahlen an sfizz.
+- Ein String von höchstens 64 Bytes geht durch, für die Opcodes, die ein
+  Wort nehmen: `loop_mode`, `trigger`, `off_mode`, der Typ eines Filters,
+  die Schalter. `sw_label`, `sw_up`, `sw_down` und `sw_previous` nehmen kein
+  Wort: sfizz würde es auf dem Audio-Thread kopieren oder als Zahl lesen. Die
+  letzten drei nehmen die Nummer einer Taste.
+- Eine Nachricht, die nicht genommen wird, zählt als
+  `AUD_ERROR_UNSUPPORTED`, und der Knoten antwortet `/error` mit drei
+  Strings, dem Pfad (auf 96 Bytes gekürzt), den Typ-Tags und dem Grund:
+
+  | Grund       | Die Nachricht                                              |
+  | ----------- | ---------------------------------------------------------- |
+  | `refused`   | hat einen Blob, zwei Strings, einen String von mehr als 64 Bytes oder mehr als vier Argumente |
+  | `unmatched` | hat einen Pfad, den sfizz mit diesen Typen nicht kennt, z. B. eine Ganzzahl, wo sfizz eine Gleitkommazahl erwartet, oder ein Wort, das ihr Opcode nicht kennt |
+  | `index`     | nennt eine Region, ein Filter, eine Hüllkurve, einen Controller oder ein anderes Teil, das nicht da ist |
+
+  Ohne Instrument antwortet nichts; die Nachricht zählt nur.
+- Der Fork verwirft die Nachrichten, die seine Regionen wachsen ließen.
 
 ### Der Fork von sfizz
 

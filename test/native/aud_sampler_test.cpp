@@ -125,6 +125,20 @@ AudMessageArg int64Arg(int64_t value) {
   return arg;
 }
 
+AudMessageArg wordArg(const char* word) {
+  AudMessageArg arg{};
+  arg.type = AUD_ARG_STRING;
+  arg.value.s = word;
+  return arg;
+}
+
+// Whether `reply` is the error of a message to `path` with `tags`.
+bool isError(const Reply& reply, const std::string& path, const std::string& tags,
+             const std::string& reason) {
+  return reply.path == "/error" && reply.tags == "sss" &&
+         reply.texts == std::vector<std::string>{path, tags, reason};
+}
+
 // What a host logged last.
 std::string g_logged;
 
@@ -1166,24 +1180,21 @@ AUD_TEST(answers_messages_through_the_engine) {
   AUD_CHECK(replies(f).empty());
   const Reply cc = ask(f, node, "/cc7/value");
   AUD_CHECK(cc.tags == "f" && !cc.numbers.empty() && cc.numbers.front() == 0.25);
-  // A path sfizz does not know has no answer.
-  AUD_CHECK(message(f, node, "/nothing") == AUD_OK);
-  f.renderOffline(256);
-  AUD_CHECK(replies(f).empty());
+  // A path sfizz does not know is answered with an error.
+  AUD_CHECK(isError(ask(f, node, "/nothing"), "/nothing", "", "unmatched"));
   AUD_CHECK(f.stats().messages_dropped == 0);
 }
 
-AUD_TEST(refuses_messages_sfizz_would_copy_or_parse) {
+AUD_TEST(refuses_messages_that_no_path_of_sfizz_takes) {
   Fixture f;
   TempFolder folder;
   const int32_t node = f.sampler();
   AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"), sineInstrument(folder, "a")));
   f.renderOffline(256);
-  // A string, a blob and five arguments: sfizz would copy or parse them on
-  // the audio thread, or no path of it takes them.
-  AudMessageArg text{};
-  text.type = AUD_ARG_STRING;
-  text.value.s = "forward";
+  // A blob, two strings, a string of 65 bytes and five arguments; a string of
+  // 64 bytes passes, and no opcode knows it.
+  const std::string longest(64, 'x');
+  const std::string tooLong(65, 'x');
   const uint8_t bytes[4] = {1, 2, 3, 4};
   AudMessageArg blob{};
   blob.type = AUD_ARG_BLOB;
@@ -1192,12 +1203,22 @@ AUD_TEST(refuses_messages_sfizz_would_copy_or_parse) {
   AudMessageArg number{};
   number.type = AUD_ARG_FLOAT;
   number.value.f = 0.5f;
-  AUD_CHECK(sendMessage(f, node, "/region0/direction", {text}) == AUD_OK);
+  const char* const mode = "/region0/loop_mode";
   AUD_CHECK(sendMessage(f, node, "/region0/sample", {blob}) == AUD_OK);
+  AUD_CHECK(sendMessage(f, node, mode, {wordArg("a"), wordArg("b")}) == AUD_OK);
+  AUD_CHECK(sendMessage(f, node, mode, {wordArg(tooLong.c_str())}) == AUD_OK);
   AUD_CHECK(sendMessage(f, node, "/cc7/value", std::vector<AudMessageArg>(5, number)) == AUD_OK);
+  AUD_CHECK(sendMessage(f, node, mode, {wordArg(longest.c_str())}) == AUD_OK);
   f.renderOffline(256);
-  AUD_CHECK(replies(f).empty());
-  AUD_CHECK(f.diagnostics(AUD_ERROR_UNSUPPORTED, node) == 3);
+  const std::vector<Reply> errors = replies(f);
+  AUD_CHECK(errors.size() == 5);
+  if (errors.size() != 5) return;
+  AUD_CHECK(isError(errors[0], "/region0/sample", "b", "refused"));
+  AUD_CHECK(isError(errors[1], mode, "ss", "refused"));
+  AUD_CHECK(isError(errors[2], mode, "s", "refused"));
+  AUD_CHECK(isError(errors[3], "/cc7/value", "fffff", "refused"));
+  AUD_CHECK(isError(errors[4], mode, "s", "unmatched"));
+  AUD_CHECK(f.diagnostics(AUD_ERROR_UNSUPPORTED, node) == 5);
   AUD_CHECK(f.stats().messages_dropped == 0);
 }
 
@@ -1228,7 +1249,148 @@ AUD_TEST(takes_an_integer_of_32_bits_where_sfizz_counts_in_64) {
   // A setter of 32 bits takes the message as it came; no path takes its
   // count as 64 bits.
   AUD_CHECK(set("/region0/loop_count", {int32Arg(3)}) == Ints{3});
-  AUD_CHECK(set("/region0/loop_count", {int64Arg(4)}) == Ints{3});
+  AUD_CHECK(f.diagnostics(AUD_ERROR_UNSUPPORTED, node) == 0);
+  AUD_CHECK(sendMessage(f, node, "/region0/loop_count", {int64Arg(4)}) == AUD_OK);
+  f.renderOffline(256);
+  const std::vector<Reply> errors = replies(f);
+  AUD_CHECK(errors.size() == 1 &&
+            isError(errors.front(), "/region0/loop_count", "h", "unmatched"));
+  AUD_CHECK(ask(f, node, "/region0/loop_count").ints == Ints{3});
+  AUD_CHECK(f.stats().messages_dropped == 0);
+}
+
+AUD_TEST(sets_the_loop_mode_with_a_word) {
+  Fixture f;
+  TempFolder folder;
+  const int32_t node = f.sampler();
+  AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"), loopInstrument(folder, "a", 375)));
+  f.renderOffline(256);
+  const char* const path = "/region0/loop_mode";
+  for (const char* mode : {"no_loop", "one_shot", "loop_sustain", "loop_continuous"}) {
+    AUD_CHECK(sendMessage(f, node, path, {wordArg(mode)}) == AUD_OK);
+    f.renderOffline(256);
+    AUD_CHECK(replies(f).empty());
+    const Reply reply = ask(f, node, path);
+    AUD_CHECK(reply.texts == std::vector<std::string>{mode});
+  }
+  // A word the opcode does not know leaves the mode as it is.
+  AUD_CHECK(sendMessage(f, node, path, {wordArg("backwards")}) == AUD_OK);
+  f.renderOffline(256);
+  const std::vector<Reply> errors = replies(f);
+  AUD_CHECK(errors.size() == 1 && isError(errors.front(), path, "s", "unmatched"));
+  AUD_CHECK(ask(f, node, path).texts == std::vector<std::string>{"loop_continuous"});
+}
+
+AUD_TEST(sets_every_opcode_of_a_word_without_an_allocation) {
+  // Every message of the fork that takes a word, with a word that is not the
+  // default, and the answer that follows: a word, or T and F for a switch.
+  struct Setter {
+    const char* path;
+    const char* word;
+    const char* tags;
+  };
+  const std::vector<Setter> setters = {
+      {"/sustain_cancels_release", "on", "T"},
+      {"/region0/loop_mode", "loop_sustain", "s"},
+      {"/region0/off_mode", "normal", "s"},
+      {"/region0/sw_vel", "previous", "s"},
+      {"/region0/trigger", "legato", "s"},
+      {"/region0/xf_keycurve", "gain", "s"},
+      {"/region0/xf_velcurve", "gain", "s"},
+      {"/region0/xf_cccurve", "gain", "s"},
+      {"/region0/ampeg_dynamic", "on", "T"},
+      {"/region0/fileg_dynamic", "on", "T"},
+      {"/region0/pitcheg_dynamic", "on", "T"},
+      {"/region0/rt_dead", "on", "T"},
+      {"/region0/sustain_sw", "off", "F"},
+      {"/region0/sostenuto_sw", "off", "F"},
+      {"/region0/note_selfmask", "off", "F"},
+      {"/region0/filter0/type", "hpf_4p", "s"},
+      {"/region0/eq0/type", "hshelf", "s"},
+  };
+  Fixture f;
+  TempFolder folder;
+  const int32_t node = f.sampler();
+  const std::string opcodes =
+      "fil_type=lpf_2p cutoff=2000 fileg_attack=0.1 fileg_depth=1200 pitcheg_attack=0.1 "
+      "pitcheg_depth=100 eq1_type=lshelf eq1_freq=1000 eq1_gain=3";
+  AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"), loopInstrument(folder, "a", 375, opcodes)));
+  f.renderOffline(256);
+  // All in one block; the fixture checks that the watchdog of the engine,
+  // which sees the allocations of the fork, caught nothing.
+  for (const Setter& setter : setters) {
+    AUD_CHECK(sendMessage(f, node, setter.path, {wordArg(setter.word)}) == AUD_OK);
+  }
+  f.renderOffline(256);
+  AUD_CHECK(replies(f).empty());
+  std::vector<Reply> values;
+  for (const Setter& setter : setters) {
+    const Reply reply = ask(f, node, setter.path);
+    AUD_CHECK(reply.path == setter.path && reply.tags == setter.tags);
+    if (reply.tags == "s") AUD_CHECK(reply.texts.front() == setter.word);
+    values.push_back(reply);
+  }
+  // Neither an empty word nor one no opcode knows changes a value.
+  for (const char* word : {"", "nonsense"}) {
+    for (size_t i = 0; i < setters.size(); ++i) {
+      AUD_CHECK(sendMessage(f, node, setters[i].path, {wordArg(word)}) == AUD_OK);
+      f.renderOffline(256);
+      const std::vector<Reply> errors = replies(f);
+      AUD_CHECK(errors.size() == 1 && isError(errors.front(), setters[i].path, "s", "unmatched"));
+      const Reply reply = ask(f, node, setters[i].path);
+      AUD_CHECK(reply.tags == values[i].tags && reply.texts == values[i].texts);
+    }
+  }
+  // The setters the fork no longer has: they would copy the word, or read it
+  // as a number.
+  for (const char* path : {"/region0/sw_label", "/region0/sw_up", "/region0/sw_down",
+                           "/region0/sw_previous"}) {
+    AUD_CHECK(sendMessage(f, node, path, {wordArg("c4")}) == AUD_OK);
+    f.renderOffline(256);
+    const std::vector<Reply> errors = replies(f);
+    AUD_CHECK(errors.size() == 1 && isError(errors.front(), path, "s", "unmatched"));
+  }
+  AUD_CHECK(f.stats().messages_dropped == 0);
+}
+
+AUD_TEST(answers_a_message_to_a_part_that_is_not_there) {
+  Fixture f;
+  TempFolder folder;
+  const int32_t node = f.sampler();
+  // One region with one filter and no equalizer, no filter envelope and no
+  // controller.
+  AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"),
+                          loopInstrument(folder, "a", 375, "cutoff=2000")));
+  f.renderOffline(256);
+  uint32_t errors = 0;
+  const auto fails = [&](const std::string& path, std::vector<float> values = {}) {
+    AUD_CHECK(message(f, node, path.c_str(), values) == AUD_OK);
+    f.renderOffline(256);
+    const std::vector<Reply> answers = replies(f);
+    AUD_CHECK(answers.size() == 1 &&
+              isError(answers.front(), path, std::string(values.size(), 'f'), "index"));
+    errors += 1;
+  };
+  fails("/region1/volume", {-3.0f});
+  fails("/region1/volume");
+  fails("/region0/filter1/cutoff", {500.0f});
+  fails("/region1/filter0/cutoff", {500.0f});
+  fails("/region0/eq0/gain", {3.0f});
+  fails("/region0/eg0/point0/time", {0.5f});
+  fails("/region0/fileg_attack", {0.5f});
+  fails("/region0/ampeg_attack_cc20", {0.5f});
+  fails("/region0/effect9", {50.0f});
+  fails("/cc600/value", {0.5f});
+  fails("/voice999/source_position");
+  AUD_CHECK(f.diagnostics(AUD_ERROR_UNSUPPORTED, node) == errors);
+  // The envelope it does not have stays away.
+  AUD_CHECK(ask(f, node, "/region0/fileg_attack").tags == "N");
+  // A path is cut to 96 bytes, not inside a character: the 48th one of two
+  // bytes begins at byte 95.
+  std::string path = "/";
+  for (int i = 0; i < 60; ++i) path += "\xc3\xa4";
+  const Reply cut = ask(f, node, path.c_str());
+  AUD_CHECK(isError(cut, path.substr(0, 95), "", "unmatched"));
   AUD_CHECK(f.stats().messages_dropped == 0);
 }
 
