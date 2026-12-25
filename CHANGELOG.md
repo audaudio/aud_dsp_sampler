@@ -5,10 +5,10 @@
 ### Changed
 
 - Play every frame of a file once
+- Take 32-bit integers where sfizz counts in 64 bits
 
-A voice held its position while its age was 0 and set the age behind its first block to 0: it played the first frame of its second block twice
-A region with a delay of a block or more left out its first frame
-Render the six goldens again with this repair and nothing else
+dispatchMessage() of the fork returns whether a message matched
+The node sends an unmatched message with 32-bit integers once more with 64-bit ones: loop_range, offset, end and their kin arrive
 Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic.com)
 
 ## 1.0.1 - 2026-12-25

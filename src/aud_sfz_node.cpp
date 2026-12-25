@@ -837,6 +837,10 @@ void dispatchUmp(Node& node, sfz::Synth& synth, const AudEvent& event) {
 // take a string or a blob assign strings and parse them, which allocates:
 // a message with such an argument, or with more arguments than any path
 // of sfizz takes, is counted as unsupported and reported.
+//
+// Setters of sfizz that count frames take integers of 64 bits, others 32: a
+// message with 32-bit integers that matches nothing goes to sfizz once more
+// with 64-bit ones, so that a sender need not know which is which.
 void dispatchMessage(Node& node, sfz::Synth& synth, const AudEvent& event) {
   const AudMessage* message = aud_event_message(&event);
   if (message == nullptr || message->path == nullptr) return;
@@ -853,6 +857,7 @@ void dispatchMessage(Node& node, sfz::Synth& synth, const AudEvent& event) {
   }
   char sig[kMaxMessageArgs + 1];
   sfizz_arg_t args[kMaxMessageArgs];
+  bool hasInt32 = false;
   const uint32_t count = message->num_args;
   for (uint32_t i = 0; i < count; ++i) {
     const AudMessageArg& arg = message->args[i];
@@ -861,6 +866,7 @@ void dispatchMessage(Node& node, sfz::Synth& synth, const AudEvent& event) {
     switch (arg.type) {
       case AUD_ARG_INT32:
         args[i].i = arg.value.i;
+        hasInt32 = true;
         break;
       case AUD_ARG_INT64:
         args[i].h = arg.value.h;
@@ -882,8 +888,16 @@ void dispatchMessage(Node& node, sfz::Synth& synth, const AudEvent& event) {
     }
   }
   sig[count] = '\0';
-  synth.dispatchMessage(*static_cast<sfz::Client*>(node.client),
-                        static_cast<int>(event.sample_offset), message->path, sig, args);
+  auto& client = *static_cast<sfz::Client*>(node.client);
+  const int offset = static_cast<int>(event.sample_offset);
+  const auto result = synth.dispatchMessage(client, offset, message->path, sig, args);
+  if (result != sfz::Synth::MessageResult::Unmatched || !hasInt32) return;
+  for (uint32_t i = 0; i < count; ++i) {
+    if (sig[i] != AUD_ARG_INT32) continue;
+    sig[i] = AUD_ARG_INT64;
+    args[i].h = message->args[i].value.i;
+  }
+  synth.dispatchMessage(client, offset, message->path, sig, args);
 }
 
 // An event for the synth that plays: a controller, a note, a message.

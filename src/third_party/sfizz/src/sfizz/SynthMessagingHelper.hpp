@@ -3,6 +3,7 @@
 // of a path live inline, and a message changes the CC modulations a region
 // has but adds none -, and the indices of a path are checked against their
 // bounds.
+// Ticket sampler_messages: the helper notes whether a message matched.
 
 #pragma once
 
@@ -102,8 +103,14 @@ public:
             path_ += length;
         }
 
-        return !strcmp(path_, pattern) && !strcmp(this->sig, sig);
+        if (strcmp(path_, pattern) != 0 || strcmp(this->sig, sig) != 0)
+            return false;
+        result_ = Synth::MessageResult::Done;
+        return true;
     }
+
+    // What became of the message.
+    Synth::MessageResult result() const { return result_; }
 
     // These are the reply/reply2 overloads for the (almost) concrete types, that should
     // translate to actual calls to the client.receive(...) method.
@@ -705,6 +712,7 @@ private:
     const char* path;
     const char* sig;
     const sfizz_arg_t* request_args;
+    Synth::MessageResult result_ { Synth::MessageResult::Unmatched };
 };
 
 }

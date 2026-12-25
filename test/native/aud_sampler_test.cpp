@@ -110,6 +110,21 @@ uint32_t modulationCycles(const std::vector<float>& samples, size_t from, size_t
   return cycles;
 }
 
+// Arguments of a message.
+AudMessageArg int32Arg(int32_t value) {
+  AudMessageArg arg{};
+  arg.type = AUD_ARG_INT32;
+  arg.value.i = value;
+  return arg;
+}
+
+AudMessageArg int64Arg(int64_t value) {
+  AudMessageArg arg{};
+  arg.type = AUD_ARG_INT64;
+  arg.value.h = value;
+  return arg;
+}
+
 // What a host logged last.
 std::string g_logged;
 
@@ -1183,6 +1198,37 @@ AUD_TEST(refuses_messages_sfizz_would_copy_or_parse) {
   f.renderOffline(256);
   AUD_CHECK(replies(f).empty());
   AUD_CHECK(f.diagnostics(AUD_ERROR_UNSUPPORTED, node) == 3);
+  AUD_CHECK(f.stats().messages_dropped == 0);
+}
+
+AUD_TEST(takes_an_integer_of_32_bits_where_sfizz_counts_in_64) {
+  Fixture f;
+  TempFolder folder;
+  const int32_t node = f.sampler();
+  AUD_CHECK(f.loadAndWait(node, folder.file("a.sfz"), loopInstrument(folder, "a", 375)));
+  f.renderOffline(256);
+  // The answer to `path` once the message with `args` has set it.
+  const auto set = [&](const char* path, const std::vector<AudMessageArg>& args) {
+    AUD_CHECK(sendMessage(f, node, path, args) == AUD_OK);
+    f.renderOffline(256);
+    AUD_CHECK(replies(f).empty());
+    const Reply reply = ask(f, node, path);
+    AUD_CHECK(reply.path == path);
+    return reply.ints;
+  };
+  using Ints = std::vector<int64_t>;
+  AUD_CHECK(set("/region0/loop_range", {int32Arg(1000), int32Arg(2000)}) == (Ints{1000, 2000}));
+  AUD_CHECK(set("/region0/loop_range", {int64Arg(1100), int64Arg(2100)}) == (Ints{1100, 2100}));
+  AUD_CHECK(set("/region0/loop_range", {int32Arg(1200), int64Arg(2200)}) == (Ints{1200, 2200}));
+  AUD_CHECK(set("/region0/loop_range", {int64Arg(1300), int32Arg(2300)}) == (Ints{1300, 2300}));
+  AUD_CHECK(set("/region0/offset", {int32Arg(40)}) == Ints{40});
+  AUD_CHECK(set("/region0/offset", {int64Arg(41)}) == Ints{41});
+  AUD_CHECK(set("/region0/end", {int32Arg(40000)}) == Ints{40000});
+  AUD_CHECK(set("/region0/end", {int64Arg(40001)}) == Ints{40001});
+  // A setter of 32 bits takes the message as it came; no path takes its
+  // count as 64 bits.
+  AUD_CHECK(set("/region0/loop_count", {int32Arg(3)}) == Ints{3});
+  AUD_CHECK(set("/region0/loop_count", {int64Arg(4)}) == Ints{3});
   AUD_CHECK(f.stats().messages_dropped == 0);
 }
 

@@ -4,10 +4,14 @@
 // Use of this source code is governed by terms that can be
 // found in the LICENSE file in the root of this package.
 
+import 'dart:io';
+
+import 'package:aud_audio_core/aud_audio_core.dart';
 import 'package:aud_audio_graph/aud_audio_graph_ffi.dart';
 import 'package:aud_dsp_sampler/aud_dsp_sampler_ffi.dart';
 import 'package:aud_dsp_sampler/src/aud_dsp_sampler_bindings_generated.dart'
     as bindings;
+import 'package:aud_dsp_sampler/testing.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -69,6 +73,71 @@ void main() {
           AudSfzSampler.scalaText: bindings.AUD_SFZ_KEY_SCALA_TEXT,
         },
       );
+    });
+  });
+
+  group('messages from Dart', () {
+    late AudGraphFfi graph;
+    late AudNode node;
+    late AudOfflineRenderer renderer;
+    final answers = <AudOscMessage>[];
+
+    setUp(() {
+      final directory = Directory.systemTemp.createTempSync('aud_messages_');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final instrument = AudSfzTestInstrument.write(directory.path);
+      graph = AudGraphFfi(listen: false, maxFrames: 256);
+      addTearDown(graph.dispose);
+      AudDspSampler.registerWith(graph.hostApi);
+      node = graph.createNode(
+        AudSfzSampler.typeId,
+        preset: instrument.preset(polyphony: 8),
+      );
+      graph.transaction((tx) => tx.connect(node, graph.io));
+      graph.start();
+      expect(
+        graph.waitLoads(node: node, timeout: const Duration(seconds: 10)),
+        isTrue,
+      );
+      renderer = AudOfflineRenderer(graph);
+      answers.clear();
+      final subscription = graph.messages.listen(
+        (answer) => answers.add(answer.message),
+      );
+      addTearDown(subscription.cancel);
+    });
+
+    // Sends [message], renders a block and returns what the node answered.
+    Future<List<AudOscMessage>> send(AudOscMessage message) async {
+      answers.clear();
+      graph.sendMessage(node, message);
+      renderer.render(frames: 256);
+      graph.pump();
+      await pumpEventQueue();
+      return [...answers];
+    }
+
+    test('a loop range of plain ints changes the loop of a region', () async {
+      expect(
+        await send(AudOscMessage('/region0/loop_range', [1000, 2000])),
+        isEmpty,
+      );
+      expect(await send(AudOscMessage('/region0/loop_range')), [
+        AudOscMessage('/region0/loop_range', [1000, 2000]),
+      ]);
+      // And one that states its width.
+      expect(
+        await send(
+          AudOscMessage('/region0/loop_range', [
+            const AudOscInt64(1100),
+            const AudOscInt64(2100),
+          ]),
+        ),
+        isEmpty,
+      );
+      expect(await send(AudOscMessage('/region0/loop_range')), [
+        AudOscMessage('/region0/loop_range', [1100, 2100]),
+      ]);
     });
   });
 }

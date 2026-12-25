@@ -237,3 +237,12 @@ package were rendered again with this change alone.
 
 - `sfizz/src/sfizz/Voice.cpp`: a voice knows whether it has yet to read its
   first frame, and its age counts from its trigger.
+
+## The messages of a host
+
+Changed for ticket sampler_messages, so that a host learns what became of a
+message it sends to a synth.
+
+- `sfizz/src/sfizz/Synth.h`, `SynthMessaging.cpp`,
+  `SynthMessagingHelper.hpp`: `dispatchMessage()` returns whether a path
+  with these argument types is known.

@@ -8,6 +8,8 @@
 // messages that add filters, equalizers, envelopes and envelope points are
 // gone. They grew the regions and the voices on the audio thread; an
 // instrument with more of them loads again on a worker thread.
+// Ticket sampler_messages: dispatchMessage() returns what became of the
+// message.
 
 #include "Defaults.h"
 #include "Region.h"
@@ -15,7 +17,7 @@
 
 namespace sfz {
 
-void sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args)
+sfz::Synth::MessageResult sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args)
 {
     Impl& impl = *impl_;
     MessagingHelper m {client, delay, path, sig, args, impl};
@@ -545,6 +547,8 @@ void sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, co
         MATCH("/voice&/source_position", "") { m.reply(&Voice::getSourcePosition); } break;
         #undef MATCH
     }
+
+    return m.result();
 }
 
 } // namespace sfz

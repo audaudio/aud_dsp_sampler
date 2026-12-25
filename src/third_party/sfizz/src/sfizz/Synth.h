@@ -18,6 +18,8 @@
 // not timed.
 // Ticket 31: a load fails when an #include names a file it cannot read;
 // getMissingIncludes() names them.
+// Ticket sampler_messages: dispatchMessage() returns what became of the
+// message.
 
 #pragma once
 #include "AudioSpan.h"
@@ -811,8 +813,19 @@ public:
     const BitArray<config::numCCs>& getUsedCCs() const noexcept;
 
     /**
+     * @brief What became of a message (aud_dsp_sampler, ticket
+     * sampler_messages).
+     */
+    enum class MessageResult {
+        Unmatched, //!< no message has this path with these types
+        Done, //!< the synth took the message
+    };
+
+    /**
      * @brief Dispatch the incoming message to the synth engine
      * @since 1.0.0
+     *
+     * An unmatched message changes nothing and has no answer.
      *
      * @param client       The client sending the message.
      * @param delay        The delay of the message in the block, in samples.
@@ -820,7 +833,7 @@ public:
      * @param sig          The OSC type tag string.
      * @param args         The OSC arguments, whose number and format is determined the type tag string.
      */
-    void dispatchMessage(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args);
+    MessageResult dispatchMessage(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args);
 
     /**
      * @brief Set the function which receives broadcast messages from the synth engine.
