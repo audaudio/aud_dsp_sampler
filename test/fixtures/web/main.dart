@@ -13,5 +13,6 @@ import 'package:aud_dsp_sampler/aud_dsp_sampler.dart';
 
 void main() {
   final preset = AudSfzPreset.file('asset:piano', polyphony: 8);
+  print(AudSfzMessage.loopRange(0, 1000, 2000));
   print('${AudSfzSampler.typeId} ${preset.toJson()} $audDspSamplerVersion');
 }

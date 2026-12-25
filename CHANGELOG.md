@@ -10,9 +10,10 @@
 - Test what a voice that sounds follows
 - Set an opcode on every region with one message
 - Put samples into the text of an instrument
+- Build the messages that change an instrument
 
-AudSfzSampleText.header() writes the bytes of a WAV or FLAC file as a <sample> header
-Test texts of 1, 10 and 50 MB, and a FLAC sample in the text
+AudSfzMessage and AudSfzLoopMode spell the paths and the types
+README, index and a blog post about changes while the instrument plays
 Co-Authored-By: Claude Opus 5.6 [noreply@anthropic.com](mailto:noreply@anthropic.com)
 
 ## 1.0.1 - 2026-12-25

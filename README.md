@@ -52,7 +52,7 @@ dependencies:
     git:
       url: git@github.com:audaudio/aud_dsp_sampler.git
       tag_pattern: "{{version}}"
-    version: ^0.3.0
+    version: ^1.1.0
 ```
 
 An app depends on `aud_audio` and on the DSP packages it uses, and
@@ -153,6 +153,29 @@ building the header and setting the text hold the calling isolate for 3, 30 and
 150 ms. Up to about 10 MB - 78 s of mono at 16 bits and 48 kHz - that is no
 matter; a longer sample is better off in a file, which streams. A sample in
 the text stays in memory whole, as 32-bit floats and once per node.
+
+Messages change the instrument while it plays, without a load:
+
+```dart
+import 'package:aud_audio/aud_audio_ffi.dart';
+import 'package:aud_dsp_sampler/aud_dsp_sampler.dart';
+
+void edit(AudGraph graph, AudNode piano) {
+  graph.messages.listen((m) {
+    if (m.path == AudSfzMessage.error) print('not taken: ${m.arguments}');
+  });
+  // The loop of the first region, under a note that sounds.
+  graph.sendMessage(piano, AudSfzMessage.loopRange(0, 24000, 47999));
+  graph.sendMessage(piano, AudSfzMessage.loopCrossfade(0, 0.02));
+  // The release of every region, from the next note on.
+  graph.sendMessage(piano, AudSfzMessage.allRegions('ampeg_release', 0.5));
+  // Any opcode sfizz has a message for, in the type sfizz takes.
+  graph.sendMessage(piano, AudSfzMessage.region(0, 'filter0/cutoff', 800.0));
+}
+```
+
+[Messages](#messages) says what reaches a note that sounds, and why the node
+answers `/error`.
 
 Tests and examples play the generated test instrument of `testing.dart`,
 which ships no sample files (scope-002):
@@ -561,7 +584,9 @@ changes.
 
 - `aud_dsp_sampler.dart` is platform-neutral and compiles for the web:
   `AudSfzSampler` holds the ids of the node, `AudSfzPreset.file` and
-  `AudSfzPreset.text` build its presets, `AudSfzVoiceStats` holds the
+  `AudSfzPreset.text` build its presets, `AudSfzSampleText.header` puts a
+  sample into the text of an instrument, `AudSfzMessage` builds the messages
+  that change one, with `AudSfzLoopMode`, and `AudSfzVoiceStats` holds the
   voices of the process.
 - `aud_dsp_sampler_ffi.dart` adds `AudDspSampler`: `register` is the
   register function for the package list of an engine, `registerWith`
@@ -656,7 +681,8 @@ node scripts/test-native.js
 ## Status
 
 Before 1.0 — the API may change between minor versions. The node, its loads, the sample store, the voice
-limits and the shared sample sets are done (tickets 25 and 28 to 31).
+limits, the shared sample sets (tickets 25 and 28 to 31) and the messages that
+change an instrument while it plays are done.
 
 ## Contributing
 
