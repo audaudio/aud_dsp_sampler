@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 - 2026-12-25
 
 ### Changed
 
 - Upgrade the SDK, the dependencies and the DNA
+- Raise Android Gradle plugin to 9.1.1, Kotlin 2.4.20
+- Describe the Android build versions in the blog
 
 ## 1.0.0 - 2026-11-14
 
@@ -55,7 +57,6 @@
 
 - Align the example constraints and the test constraint with the workspace
 
-
 ## 0.4.0 - 2026-10-24
 
 ### Changed
@@ -92,7 +93,6 @@
 - The FLAC writer of the native tests in named steps: FlacBits with its CRC, STREAMINFO, the smpl loop, a frame; the files it writes stay byte for byte the same
 
 - kLevel and since() move into the test fixture; the sample set test builds its loop opcodes from kLoopStart and kLoopEnd and compares the paths the backend opened as whole lists
-
 
 ## 0.3.3 - 2026-10-15
 
@@ -184,7 +184,6 @@
 
 - The German README names the interpolation and the envelope
 
-
 ## 0.3.2 - 2026-10-14
 
 ### Added
@@ -230,7 +229,6 @@
 - The steps of max_voices from kNoVoiceLimit; a compile-time check that the voice counters take no lock
 
 - The parameters of stealVoices and fadeOutStolen documented; the equality test of AudSfzVoiceStats as a loop
-
 
 ## 0.3.1 - 2026-10-14
 
@@ -412,7 +410,6 @@
 - RbjFilters.hpp carries the BSD-2-Clause header of sfizz with the copyright of Audanika instead of the MIT header of the package
 
 - NOTICES.md and the READMEs: the noted changes and RbjFilters.hpp are BSD-2-Clause like sfizz, so that the fork has one license
-
 
 ## 0.1.0 - 2026-10-08
 

@@ -37,20 +37,20 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      resolved-ref: "13762d74b72a963b6686234e9f3e27cc831c439c"
+      resolved-ref: "8e53220c5f68e2e5d5b016da0f5e8c2ba51dddb9"
       tag-pattern: "{{version}}"
       url: "git@github.com:audaudio/aud_audio_core.git"
     source: git
-    version: "1.0.0"
+    version: "1.0.1"
   aud_audio_graph:
     dependency: "direct dev"
     description:
       path: "."
-      resolved-ref: "436c4582f06dea6fe7abb666da9b23c6edd2acb9"
+      resolved-ref: "31c06b56a7baa73ff8553020d047ad7203a5467f"
       tag-pattern: "{{version}}"
       url: "git@github.com:audaudio/aud_audio_graph.git"
     source: git
-    version: "1.0.0"
+    version: "1.0.1"
   aud_midi_standard:
     dependency: "direct dev"
     description:
