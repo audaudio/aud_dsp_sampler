@@ -53,7 +53,7 @@ void main() {
             contains('ANDROID_SDK_ROOT=<sdk>'),
             contains('ANDROID_NDK_HOME=<ndk>'),
             contains('ANDROID_NDK_ROOT=<ndk>'),
-            contains('default 0.3.2'),
+            contains('default 1.1.0'),
           ),
         );
         // The order in which the Android variables count, however the

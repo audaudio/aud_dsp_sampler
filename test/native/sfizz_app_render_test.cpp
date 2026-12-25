@@ -5,11 +5,13 @@
 // found in the LICENSE file in the root of this package.
 
 // Renders an instrument like an app's (sfizz_app_instrument.hpp) and
-// compares it with the golden the code of release 0.3.0 rendered, before
-// ticket 28 made the MIDI state, the compressor, the gain, the effect bus
-// and the conversions of the voice faster: the render is the same within
-// 1e-6. `UPDATE_GOLDENS=1 node scripts/test-native.js --bench` writes the
-// golden with the code of that release.
+// compares it with a golden: the render is the same within 1e-6. Release
+// 0.3.0 rendered the golden, before ticket 28 made the MIDI state, the
+// compressor, the gain, the effect bus and the conversions of the voice
+// faster. Ticket sampler_messages rendered it again with its repair of the
+// frame every voice played twice and with nothing else changed.
+// `UPDATE_GOLDENS=1 node scripts/test-native.js --bench` writes it with the
+// fork that AUD_BENCH_BASE names, by default that of release 1.1.0.
 
 #include <algorithm>
 #include <cmath>

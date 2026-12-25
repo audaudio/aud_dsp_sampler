@@ -223,3 +223,17 @@ render the same bit for bit.
   `note_offset_open_bounds` is on.
 - `sfizz/src/sfizz/Defaults.h`, `Defaults.cpp`: the spec of
   `note_offset_open_bounds`, off by default.
+
+## The frames of a voice
+
+Changed for ticket sampler_messages, so that a frame of a file comes out at
+its frame behind the note and the delay of its region, whatever the size of
+the block. sfizz held the position of a voice for one frame while its age was
+0, and set the age behind the first block to 0 where it meant the frames since
+the trigger: every voice played the first frame of its second block twice, and
+everything behind it came one frame late. A region with a `delay` of a block
+or more left out the first frame of its file instead. The six goldens of the
+package were rendered again with this change alone.
+
+- `sfizz/src/sfizz/Voice.cpp`: a voice knows whether it has yet to read its
+  first frame, and its age counts from its trigger.

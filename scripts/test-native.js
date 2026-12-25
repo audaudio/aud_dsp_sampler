@@ -78,9 +78,11 @@ const root = path.resolve(__dirname, '..');
 // The builds --only= names.
 const variants = ['asan', 'plain', 'rtsan', 'tsan'];
 
-// The release whose fork of sfizz --bench measures as before: the last one
-// before ticket 30 makes the voices faster.
-const benchBaseDefault = '0.3.2';
+// The release whose fork of sfizz --bench measures as before: the first one
+// whose voices play every frame of a file once (ticket sampler_messages).
+// Before it a voice played one frame twice, so the renders of an older fork
+// differ from those of now by more than the tolerance.
+const benchBaseDefault = '1.1.0';
 
 // How far the renders of the two forks may lie apart, of full scale:
 // sampler-007 lets an optimization change the output within the golden

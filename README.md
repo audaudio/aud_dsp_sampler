@@ -542,8 +542,12 @@ node scripts/test-native.js
   MIDI state with the original flush on random event streams, the
   compressor and the gain with their original code on loud, quiet, silent,
   transient and one-sided signals, and the render of an instrument like an
-  app's with `test/goldens/sfizz_app_instrument.wav`, which release 0.3.0
-  rendered.
+  app's with `test/goldens/sfizz_app_instrument.wav`.
+- `sfizz_voice_test.cpp` checks that a voice plays every frame of its file
+  once and at its frame, for blocks of 64, 256 and 1,000 frames, with
+  `offset` and `delay` and in a loop. Before 1.1.0 every voice played one
+  frame twice, at the first border of a block behind its note; the six
+  goldens were rendered again with that repair.
 - The tests of ticket 29 check that `max_voices` takes effect at the next
   block without a load, that a stolen voice fades without a step and is
   free after 10 ms, the order of the steals and the layers that go
@@ -562,8 +566,9 @@ node scripts/test-native.js
   `smpl` chunk, render the same as the WAV of their frames.
   `sfizz_synth_test.cpp` checks the key ranges the opcode leaves.
 - `--bench` builds the micro-benchmark `test/native/bench/sfizz_bench.cpp`
-  at -O3 with the fork of release 0.3.2 (`AUD_BENCH_BASE` names another
-  git ref) and with the fork of now, prints what the flush of the MIDI
+  at -O3 with the fork of release 1.1.0 (`AUD_BENCH_BASE` names another
+  git ref; the renders of a fork before 1.1.0 differ by the frame that its
+  voices play twice) and with the fork of now, prints what the flush of the MIDI
   state, the compressor, the gain, an idle synth and four synths cost per
   call before and after, and since ticket 30 the voices: a block with 1, 8
   and 32 held notes by interpolation (linear, Hermite, the windowed sinc of
@@ -571,8 +576,8 @@ node scripts/test-native.js
   and without a moving pitch bend, from these the cost per voice and the
   fixed part of a block, and the start of a burst of 10 note-ons. It fails
   when the renders of both differ by more than 1e-5 of full scale
-  (sampler-007); with `UPDATE_GOLDENS=1` it writes the golden with the old
-  fork. `--bench --android[=<adb serial>]` builds both for arm64-v8a with
+  (sampler-007); with `UPDATE_GOLDENS=1` it writes the golden with the fork
+  of before. `--bench --android[=<adb serial>]` builds both for arm64-v8a with
   the Android NDK (`ANDROID_NDK_HOME`, else the newest of the SDK), runs
   them over adb (`ADB`) in `/data/local/tmp/aud_bench` on each cluster of
   the device's cores in turn, pinned with `taskset`, and prints a table per
