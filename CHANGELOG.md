@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0 - 2026-12-26
+
+### Changed
+
+- Play every frame of a file once
+- Take 32-bit integers where sfizz counts in 64 bits
+- Answer the messages the sampler does not take
+- Test what a voice that sounds follows
+- Set an opcode on every region with one message
+- Put samples into the text of an instrument
+- Build the messages that change an instrument
+
 ## 1.0.1 - 2026-12-25
 
 ### Changed

@@ -388,6 +388,29 @@ AUD_TEST(fails_a_load_whose_include_is_missing_and_names_it) {
 // ############################################################################
 // FLAC
 
+AUD_TEST(plays_a_flac_sample_in_the_text_like_the_wav_of_its_frames) {
+  TempFolder folder;
+  const std::vector<float> frames = sineFrames(375, kHighFrames);
+  writeFlac(folder.file("source.flac"), frames);
+  writeWav(folder.file("source.wav"), quantized16(frames));
+  // No file has the name of a sample in the text.
+  const auto render = [&](const std::string& source) {
+    Fixture f;
+    const int32_t node = f.sampler();
+    AUD_CHECK(f.loadAndWait(node, folder.file("text.sfz"),
+                            "<sample> name=text 1 base64data=" +
+                                base64Of(bytesOf(folder.file(source))) +
+                                "\n<region> sample=text 1 pitch_keycenter=69 " + kLoop + "\n"));
+    f.renderOffline(256);
+    f.noteOn(node, 69);
+    f.renderOffline(48000);
+    return f.left;
+  };
+  const std::vector<float> wav = render("source.wav");
+  AUD_CHECK(peak(wav, wav.size() - 4800, wav.size()) > 0.03f);
+  AUD_CHECK(render("source.flac") == wav);
+}
+
 AUD_TEST(plays_a_flac_sample_like_the_wav_of_its_frames_with_its_loop) {
   // The same frames as FLAC with the loop in the SFZ file, as FLAC with the
   // loop in a smpl chunk of the file, and as WAV: the renders of a note

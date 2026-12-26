@@ -8,17 +8,63 @@
 // messages that add filters, equalizers, envelopes and envelope points are
 // gone. They grew the regions and the voices on the audio thread; an
 // instrument with more of them loads again on a worker thread.
+// Ticket sampler_messages: dispatchMessage() returns what became of the
+// message. The setters of sw_label, sw_up, sw_down and sw_previous that take
+// a word are gone: the first copied it into a string on the audio thread, the
+// others read the address of the word as the number of a key. Those that take
+// the number of a key stay. A message below /regions/ sets one opcode of the
+// amplitude envelope, of the filter envelope or of the first two filters on
+// every region.
 
 #include "Defaults.h"
 #include "Region.h"
 #include "SynthMessagingHelper.hpp"
+#include <cstring>
 
 namespace sfz {
 
-void sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args)
+namespace {
+
+constexpr char kRegionsHead[] = "/regions/";
+constexpr size_t kRegionsHeadSize = sizeof(kRegionsHead) - 1;
+// Where the head of one region, "/region0/", has its index.
+constexpr size_t kRegionIndexAt = 7;
+// The bytes of a path below /regions/ with its end; no setter has a longer one.
+constexpr size_t kMaxRegionsPath = 64;
+
+// Whether a message may set an opcode, the path behind /regions/, on every
+// region.
+bool setsEveryRegion(const char* opcode)
+{
+    for (const char* head : { "ampeg_", "fileg_", "filter0/", "filter1/" }) {
+        if (strncmp(opcode, head, strlen(head)) == 0)
+            return true;
+    }
+    return false;
+}
+
+} // namespace
+
+sfz::Synth::MessageResult sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args)
 {
     Impl& impl = *impl_;
-    MessagingHelper m {client, delay, path, sig, args, impl};
+
+    // A message to every region matches as one to region 0, of the same length.
+    char everyRegionPath[kMaxRegionsPath];
+    const bool everyRegion = strncmp(path, kRegionsHead, kRegionsHeadSize) == 0;
+    if (everyRegion) {
+        if (!setsEveryRegion(path + kRegionsHeadSize))
+            return MessageResult::Refused;
+        // Without an argument it would ask every region.
+        const size_t length = strlen(path);
+        if (sig[0] == '\0' || length >= kMaxRegionsPath)
+            return MessageResult::Unmatched;
+        memcpy(everyRegionPath, path, length + 1);
+        everyRegionPath[kRegionIndexAt] = '0';
+        path = everyRegionPath;
+    }
+
+    MessagingHelper m {client, delay, path, sig, args, impl, everyRegion};
     using ModParam = MessagingHelper::ModParam;
 
     switch (hashMessagePath(path, sig)) {
@@ -152,16 +198,12 @@ void sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, co
             }
         } break;
         MATCH("/region&/sw_label", "") { m.reply(&Region::keyswitchLabel); } break;
-        MATCH("/region&/sw_label", "s") { m.set(&Region::keyswitchLabel); } break;
         MATCH("/region&/sw_up", "") { m.reply(&Region::upKeyswitch); } break;
         MATCH("/region&/sw_up", "i") { m.set(&Region::upKeyswitch, Default::key); } break;
-        MATCH("/region&/sw_up", "s") { m.set(&Region::upKeyswitch, Default::key); } break;
         MATCH("/region&/sw_down", "") { m.reply(&Region::downKeyswitch); } break;
         MATCH("/region&/sw_down", "i") { m.set(&Region::downKeyswitch, Default::key); } break;
-        MATCH("/region&/sw_down", "s") { m.set(&Region::downKeyswitch, Default::key); } break;
         MATCH("/region&/sw_previous", "") { m.reply(&Region::previousKeyswitch); } break;
         MATCH("/region&/sw_previous", "i") { m.set(&Region::previousKeyswitch, Default::key); } break;
-        MATCH("/region&/sw_previous", "s") { m.set(&Region::previousKeyswitch, Default::key); } break;
         MATCH("/region&/sw_vel", "") { m.reply(&Region::velocityOverride); } break;
         MATCH("/region&/sw_vel", "s") { m.set(&Region::velocityOverride, Default::velocityOverride); } break;
         MATCH("/region&/chanaft_range", "") { m.reply(&Region::aftertouchRange); } break;
@@ -435,8 +477,8 @@ void sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, co
         MATCH("/region&/pitcheg_sustain_curvecc&", "i") { m.set(&Region::pitchEG, &EGDescription::ccSustain, ModParam::Curve, Default::egPercentMod); } break;
         MATCH("/region&/pitcheg_start_cc&", "f") { m.set(&Region::pitchEG, &EGDescription::ccStart, ModParam::Depth, Default::egPercentMod); } break;
         MATCH("/region&/pitcheg_start_curvecc&", "i") { m.set(&Region::pitchEG, &EGDescription::ccStart, ModParam::Curve, Default::egPercentMod); } break;
-        MATCH("/region&/pitcheg_dynamic", "T") { if (auto region = m.getRegion()) { if (region->pitchEG) { region->pitchEG->dynamic = true;} }  } break;
-        MATCH("/region&/pitcheg_dynamic", "F") { if (auto region = m.getRegion()) { if (region->pitchEG) { region->pitchEG->dynamic = false;} } } break;
+        MATCH("/region&/pitcheg_dynamic", "T") { if (auto region = m.getRegion()) { if (region->pitchEG) { region->pitchEG->dynamic = true; } else { m.noteMissing(); } } } break;
+        MATCH("/region&/pitcheg_dynamic", "F") { if (auto region = m.getRegion()) { if (region->pitchEG) { region->pitchEG->dynamic = false; } else { m.noteMissing(); } } } break;
         MATCH("/region&/pitcheg_dynamic", "s") { m.set(&Region::pitchEG, &EGDescription::dynamic, Default::egDynamic); } break;
         MATCH("/region&/note_polyphony", "") { m.reply(&Region::notePolyphony); } break;
         MATCH("/region&/note_polyphony", "i") { m.set(&Region::notePolyphony, Default::notePolyphony); } break;
@@ -481,12 +523,16 @@ void sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, co
                 if (auto effectIdx = m.sindex(1))
                     if (effectIdx > 0 && effectIdx < ssize(region->gainToEffect))
                         m.reply(region->gainToEffect[*effectIdx], Default::effect);
+                    else
+                        m.noteMissing();
         } break;
         MATCH("/region&/effect&", "f") {
             if (auto region = m.getRegion())
                 if (auto effectIdx = m.sindex(1))
                     if (effectIdx > 0 && effectIdx < ssize(region->gainToEffect))
                         m.set(region->gainToEffect[*effectIdx], Default::effect);
+                    else
+                        m.noteMissing();
         } break;
         MATCH("/region&/filter&/cutoff", "") { m.reply(&FilterDescription::cutoff); } break;
         MATCH("/region&/filter&/cutoff", "f") { m.set(&FilterDescription::cutoff, Default::filterCutoff); } break;
@@ -545,6 +591,8 @@ void sfz::Synth::dispatchMessage(Client& client, int delay, const char* path, co
         MATCH("/voice&/source_position", "") { m.reply(&Voice::getSourcePosition); } break;
         #undef MATCH
     }
+
+    return m.result();
 }
 
 } // namespace sfz

@@ -36,6 +36,12 @@
 // the separate pan passes share their make-up gains (kPanCompensation3dB,
 // kPanCompensation6dB). The modulations are read through const pointers:
 // a target may hand out the buffer of its source.
+// Ticket sampler_messages: a voice counts its frames right. It held its
+// position for one frame while its age was 0, and the age stayed 0 behind
+// the first block, so every voice played the first frame of its second
+// block twice; one whose region has a delay of a block or more left out the
+// first frame of its file. The voice now knows whether it has read its first
+// frame (atFirstFrame_), and its age counts from its trigger.
 
 #include "Voice.h"
 #include "Layer.h"
@@ -425,6 +431,8 @@ struct Voice::Impl
     int sourcePosition_ { 0 };
     int initialDelay_ { 0 };
     int age_ { 0 };
+    // Whether the voice has yet to read the first frame of its file.
+    bool atFirstFrame_ { true };
     uint32_t count_ { 1 };
     int sampleEnd_ { 0 };
     int sampleSize_ { 0 };
@@ -1052,8 +1060,8 @@ void Voice::renderBlock(AudioSpan<float, 2> buffer) noexcept
 
     impl.age_ += buffer.getNumFrames();
     if (impl.triggerDelay_) {
-        // Should be OK but just in case;
-        impl.age_ = min(impl.age_ - *impl.triggerDelay_, 0);
+        // The frames since the trigger; a trigger behind the block has none.
+        impl.age_ = max(impl.age_ - *impl.triggerDelay_, 0);
         impl.triggerDelay_ = absl::nullopt;
     }
 
@@ -1437,8 +1445,10 @@ void Voice::Impl::fillWithData(AudioSpan<float> buffer) noexcept
         }
 
         // Take the first sample if the voice just started
-        if (age_ == 0)
+        if (atFirstFrame_) {
             jumps->front() = 0.0f;
+            atFirstFrame_ = false;
+        }
 
         jumps->front() += floatPositionOffset_;
 #if SFIZZ_CPU_FAMILY_X86_64 || SFIZZ_CPU_FAMILY_I386
@@ -2105,6 +2115,7 @@ void Voice::reset() noexcept
     impl.currentPromise_.reset();
     impl.sourcePosition_ = 0;
     impl.age_ = 0;
+    impl.atFirstFrame_ = true;
     impl.count_ = 1;
     impl.floatPositionOffset_ = 0.0f;
     impl.noteIsOff_ = false;

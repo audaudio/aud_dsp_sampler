@@ -8,12 +8,14 @@
 // their own, without the node: a voice whose file the pool does not hold,
 // and the release of a voice by the sustain pedal, by a note-off and when it
 // is stolen, with the ADSR and with a flex EG for the amplitude (ticket 27);
-// a voice that a voice limit of the host steals (ticket 29).
+// a voice that a voice limit of the host steals (ticket 29); the frames of a
+// file at the frames of the output (ticket sampler_messages).
 //
 // The pool of the synth reports its bytes to nobody. A test first lets the
 // engine trim what the store holds for it, so that the store then holds only
 // what the test adds, and frees that itself at its end.
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -327,4 +329,107 @@ AUD_TEST(sfizz_voice_stolen_once_counts_as_turned_off) {
   });
   AUD_CHECK(played.voices == (std::vector<int>{1, 1, 0, 0}));
   AUD_CHECK(peak(played.left, 2 * kBlock, played.left.size()) == 0.0f);
+}
+
+// ############################################################################
+// The frames of a file at the frames of the output (ticket sampler_messages)
+
+namespace {
+
+// The frames between two impulses of a file.
+constexpr int kImpulseStep = 50;
+
+// The output of channel 0 for the note 60 at the frame `note` of the first
+// block, on a region with `opcodes` that plays `file` at its own pitch, in
+// blocks of `block` frames.
+std::vector<float> renderFile(const std::vector<float>& file, const std::string& opcodes,
+                              int block, int note, int frames) {
+  TempFolder folder;
+  writeWav(folder.file("file.wav"), file);
+  std::vector<float> output;
+  {
+    sfz::Synth synth;
+    synth.setSampleRate(48000);
+    synth.setSamplesPerBlock(block);
+    AUD_CHECK(synth.loadSfzString(folder.file("file.sfz"),
+                                  "<region> sample=file.wav key=60 " + opcodes + "\n"));
+    std::vector<float> left(static_cast<size_t>(block));
+    std::vector<float> right(static_cast<size_t>(block));
+    float* channels[2] = {left.data(), right.data()};
+    synth.noteOn(note, 60, 127);
+    while (output.size() < static_cast<size_t>(frames)) {
+      synth.renderBlock(sfz::AudioSpan<float>(channels, 2, 0, static_cast<size_t>(block)));
+      output.insert(output.end(), left.begin(), left.end());
+    }
+  }
+  sfz::SampleStore::get().trim(std::numeric_limits<uint64_t>::max());
+  output.resize(static_cast<size_t>(frames));
+  return output;
+}
+
+// The frames of `output` that are not silent.
+std::vector<int> soundingFrames(const std::vector<float>& output) {
+  std::vector<int> frames;
+  for (size_t i = 0; i < output.size(); ++i) {
+    if (std::fabs(output[i]) > 0.01f) frames.push_back(static_cast<int>(i));
+  }
+  return frames;
+}
+
+// `frames` frames with an impulse every kImpulseStep frames, the first at
+// the frame `first`.
+std::vector<float> impulses(int frames, int first) {
+  std::vector<float> file(static_cast<size_t>(frames), 0.0f);
+  for (int i = first; i < frames; i += kImpulseStep) file[static_cast<size_t>(i)] = 0.5f;
+  return file;
+}
+
+}  // namespace
+
+AUD_TEST(sfizz_voice_plays_every_frame_of_its_file_once) {
+  // The first impulse is at frame 7 of the file, or of what `offset` leaves
+  // of it: it, and every one behind it, comes out at its frame behind the
+  // note and the delay of the region, whatever the size of the block.
+  constexpr int kFile = 4000;
+  constexpr int kFirst = 7;
+  constexpr int kOffset = 300;
+  const std::vector<float> file = impulses(kFile, kFirst);
+  for (int block : {64, 256, 1000}) {
+    for (int note : {0, 37}) {
+      for (int delay : {0, 96, 256, 960}) {
+        for (int offset : {0, kOffset}) {
+          // Half a frame more, so that the seconds round to the frame.
+          const std::string opcodes = "delay=" + std::to_string((delay + 0.5) / 48000.0) +
+                                      " offset=" + std::to_string(offset);
+          std::vector<int> expected;
+          for (int i = kFirst; i < kFile - offset - kImpulseStep; i += kImpulseStep) {
+            expected.push_back(note + delay + i);
+          }
+          std::vector<int> found =
+              soundingFrames(renderFile(file, opcodes, block, note, kFile + 2000));
+          AUD_CHECK(found.size() >= expected.size());
+          // The last impulses may fall into the end of the voice.
+          found.resize(std::min(found.size(), expected.size()));
+          AUD_CHECK(found == expected);
+        }
+      }
+    }
+  }
+}
+
+AUD_TEST(sfizz_voice_wraps_its_first_loop_at_the_length_of_the_loop) {
+  // One impulse in a loop of 1,000 frames comes out every 1,000 frames, the
+  // first pass included.
+  constexpr int kLoop = 1000;
+  constexpr int kImpulse = 10;
+  std::vector<float> file(static_cast<size_t>(2 * kLoop), 0.0f);
+  file[kImpulse] = 0.5f;
+  const std::vector<int> expected = {kImpulse, kLoop + kImpulse, 2 * kLoop + kImpulse,
+                                     3 * kLoop + kImpulse};
+  for (int block : {64, 256, 1000}) {
+    const std::vector<float> output =
+        renderFile(file, "loop_mode=loop_continuous loop_start=0 loop_end=999", block, 0,
+                   4 * kLoop);
+    AUD_CHECK(soundingFrames(output) == expected);
+  }
 }

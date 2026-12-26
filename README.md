@@ -52,7 +52,7 @@ dependencies:
     git:
       url: git@github.com:audaudio/aud_dsp_sampler.git
       tag_pattern: "{{version}}"
-    version: ^0.3.0
+    version: ^1.1.0
 ```
 
 An app depends on `aud_audio` and on the DSP packages it uses, and
@@ -133,6 +133,49 @@ void main() {
   print(preset.toJson()); // aud_node_preset.schema.json of aud_audio_core
 }
 ```
+
+A sample an app generated or recorded travels in the text itself, as the
+bytes of a WAV or FLAC file:
+
+```dart
+import 'dart:typed_data';
+
+import 'package:aud_dsp_sampler/aud_dsp_sampler.dart';
+
+String instrumentOf(Uint8List wavOrFlac) =>
+    '${AudSfzSampleText.header('take 1.wav', wavOrFlac)}' // ends its line
+    '<region> sample=take 1.wav pitch_keycenter=60\n';
+```
+
+The text is a load like any other. On an Apple silicon Mac a text of 1 MB
+loads in 9 ms, one of 10 MB in 78 ms and one of 50 MB in 0.4 s; of that,
+building the header and setting the text hold the calling isolate for 3, 30 and
+150 ms. Up to about 10 MB - 78 s of mono at 16 bits and 48 kHz - that is no
+matter; a longer sample is better off in a file, which streams. A sample in
+the text stays in memory whole, as 32-bit floats and once per node.
+
+Messages change the instrument while it plays, without a load:
+
+```dart
+import 'package:aud_audio/aud_audio_ffi.dart';
+import 'package:aud_dsp_sampler/aud_dsp_sampler.dart';
+
+void edit(AudGraph graph, AudNode piano) {
+  graph.messages.listen((m) {
+    if (m.path == AudSfzMessage.error) print('not taken: ${m.arguments}');
+  });
+  // The loop of the first region, under a note that sounds.
+  graph.sendMessage(piano, AudSfzMessage.loopRange(0, 24000, 47999));
+  graph.sendMessage(piano, AudSfzMessage.loopCrossfade(0, 0.02));
+  // The release of every region, from the next note on.
+  graph.sendMessage(piano, AudSfzMessage.allRegions('ampeg_release', 0.5));
+  // Any opcode sfizz has a message for, in the type sfizz takes.
+  graph.sendMessage(piano, AudSfzMessage.region(0, 'filter0/cutoff', 800.0));
+}
+```
+
+[Messages](#messages) says what reaches a note that sounds, and why the node
+answers `/error`.
 
 Tests and examples play the generated test instrument of `testing.dart`,
 which ships no sample files (scope-002):
@@ -283,9 +326,8 @@ changes.
 - Of MIDI 2.0 the node takes notes, control changes, pitch bend, channel
   and poly pressure and program changes; the other per-note messages have
   no counterpart in sfizz and count as `AUD_ERROR_UNSUPPORTED`
-- A message with a string or a blob argument, or with more than four
-  arguments, is refused, since sfizz would copy or parse it on the audio
-  thread
+- A message with a blob, with two strings, with one of more than 64 bytes or
+  with more than four arguments is refused: no path of sfizz takes it
 - SFZ instruments are trusted input: an SFZ file can `#include` or play any
   file the app can read; the sandbox of the app bounds what it reaches
 - A sample with more than 2^31 - 1 frames, or one that is neither mono nor
@@ -448,10 +490,47 @@ changes.
   `/graph/1/node/2/msg/region0/ampeg_attack f 0.1` becomes sfizz's
   `/region0/ampeg_attack`. sfizz answers on the audio thread through the
   engine, and `AudGraph.messages` delivers the answers.
-- A message with a string or a blob argument, or with more than four
-  arguments, is refused and counts as `AUD_ERROR_UNSUPPORTED`, since sfizz
-  would copy or parse it on the audio thread. The fork drops the messages
-  that would grow its regions.
+- An integer arrives as sfizz takes it: `offset`, `end`, `loop_range` and
+  their kin count in 64 bits, and a message with 32-bit integers that matches
+  no path goes to sfizz once more with 64-bit ones.
+- One string of at most 64 bytes passes, for the opcodes that take a word:
+  `loop_mode`, `trigger`, `off_mode`, the type of a filter, the switches.
+  `sw_label`, `sw_up`, `sw_down` and `sw_previous` take no word: sfizz
+  would copy it on the audio thread or read it as a number. The last three
+  take the number of a key.
+- A message that is not taken counts as `AUD_ERROR_UNSUPPORTED`, and the node
+  answers `/error` with three strings, the path (cut to 96 bytes), the type
+  tags and the reason:
+
+  | Reason      | The message                                                |
+  | ----------- | ---------------------------------------------------------- |
+  | `refused`   | has a blob, two strings, a string of more than 64 bytes or more than four arguments, or sets an opcode on every region that is set per region only |
+  | `unmatched` | has a path sfizz does not know with these types, e.g. an integer where sfizz expects a float, or a word its opcode does not know |
+  | `index`     | names a region, a filter, an envelope, a controller or another part that is not there |
+
+  Without an instrument nothing answers; the message only counts.
+- The fork drops the messages that would grow its regions.
+- A message below `/regions/` sets one opcode on every region of the
+  instrument: `/regions/ampeg_release f 0.5`. It takes the opcodes of the
+  amplitude envelope (`ampeg_...`), of the filter envelope (`fileg_...`) and
+  of the first two filters (`filter0/...`, `filter1/...`), with the types of
+  `/region<N>/`. A region without that filter or envelope is passed over.
+  Every region of an instrument with 2,000 of them takes the release in 6.5 µs
+  on an Apple silicon Mac, of the 3,750 µs of a block of 180 frames.
+- What a message changes reaches a note that sounds, or the next one:
+
+  | Opcode                          | Reaches                               |
+  | ------------------------------- | ------------------------------------- |
+  | `loop_range`, `loop_crossfade`, `loop_mode`, `loop_count` | the note that sounds, at its next pass |
+  | `offset`, `end`                 | the next note                         |
+  | `ampeg_...`, `fileg_...`        | the next note; the one that sounds too if `ampeg_dynamic` or `fileg_dynamic` was on when it started |
+  | cutoff, resonance, type of a filter | the next note                     |
+
+  A loop that is moved so that it ends before the position of a voice takes
+  the voice back by whole loops at once and without its crossfade, which may
+  click. A dynamic envelope takes new times and levels in the stages that are
+  still to come or run; one that reached its sustain stays at that level until
+  the release. It costs a voice one more calculation per chunk of a block.
 
 ### The fork of sfizz
 
@@ -505,7 +584,9 @@ changes.
 
 - `aud_dsp_sampler.dart` is platform-neutral and compiles for the web:
   `AudSfzSampler` holds the ids of the node, `AudSfzPreset.file` and
-  `AudSfzPreset.text` build its presets, `AudSfzVoiceStats` holds the
+  `AudSfzPreset.text` build its presets, `AudSfzSampleText.header` puts a
+  sample into the text of an instrument, `AudSfzMessage` builds the messages
+  that change one, with `AudSfzLoopMode`, and `AudSfzVoiceStats` holds the
   voices of the process.
 - `aud_dsp_sampler_ffi.dart` adds `AudDspSampler`: `register` is the
   register function for the package list of an engine, `registerWith`
@@ -542,8 +623,12 @@ node scripts/test-native.js
   MIDI state with the original flush on random event streams, the
   compressor and the gain with their original code on loud, quiet, silent,
   transient and one-sided signals, and the render of an instrument like an
-  app's with `test/goldens/sfizz_app_instrument.wav`, which release 0.3.0
-  rendered.
+  app's with `test/goldens/sfizz_app_instrument.wav`.
+- `sfizz_voice_test.cpp` checks that a voice plays every frame of its file
+  once and at its frame, for blocks of 64, 256 and 1,000 frames, with
+  `offset` and `delay` and in a loop. Before 1.1.0 every voice played one
+  frame twice, at the first border of a block behind its note; the six
+  goldens were rendered again with that repair.
 - The tests of ticket 29 check that `max_voices` takes effect at the next
   block without a load, that a stolen voice fades without a step and is
   free after 10 ms, the order of the steals and the layers that go
@@ -562,17 +647,19 @@ node scripts/test-native.js
   `smpl` chunk, render the same as the WAV of their frames.
   `sfizz_synth_test.cpp` checks the key ranges the opcode leaves.
 - `--bench` builds the micro-benchmark `test/native/bench/sfizz_bench.cpp`
-  at -O3 with the fork of release 0.3.2 (`AUD_BENCH_BASE` names another
-  git ref) and with the fork of now, prints what the flush of the MIDI
+  at -O3 with the fork of release 1.1.0 (`AUD_BENCH_BASE` names another
+  git ref; the renders of a fork before 1.1.0 differ by the frame that its
+  voices play twice) and with the fork of now, prints what the flush of the MIDI
   state, the compressor, the gain, an idle synth and four synths cost per
   call before and after, and since ticket 30 the voices: a block with 1, 8
   and 32 held notes by interpolation (linear, Hermite, the windowed sinc of
   8 points), by envelope (ADSR, flex EG), on mono and stereo samples, with
   and without a moving pitch bend, from these the cost per voice and the
-  fixed part of a block, and the start of a burst of 10 note-ons. It fails
+  fixed part of a block, the start of a burst of 10 note-ons, and a message
+  that sets the release on 2,000 regions. It fails
   when the renders of both differ by more than 1e-5 of full scale
-  (sampler-007); with `UPDATE_GOLDENS=1` it writes the golden with the old
-  fork. `--bench --android[=<adb serial>]` builds both for arm64-v8a with
+  (sampler-007); with `UPDATE_GOLDENS=1` it writes the golden with the fork
+  of before. `--bench --android[=<adb serial>]` builds both for arm64-v8a with
   the Android NDK (`ANDROID_NDK_HOME`, else the newest of the SDK), runs
   them over adb (`ADB`) in `/data/local/tmp/aud_bench` on each cluster of
   the device's cores in turn, pinned with `taskset`, and prints a table per
@@ -594,7 +681,8 @@ node scripts/test-native.js
 ## Status
 
 Before 1.0 — the API may change between minor versions. The node, its loads, the sample store, the voice
-limits and the shared sample sets are done (tickets 25 and 28 to 31).
+limits, the shared sample sets (tickets 25 and 28 to 31) and the messages that
+change an instrument while it plays are done.
 
 ## Contributing
 

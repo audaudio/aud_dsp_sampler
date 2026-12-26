@@ -3,6 +3,12 @@
 // of a path live inline, and a message changes the CC modulations a region
 // has but adds none -, and the indices of a path are checked against their
 // bounds.
+// Ticket sampler_messages: the helper notes whether a message matched and
+// whether the part of the instrument it names is there. A word an opcode does
+// not know leaves the value as it is instead of setting the default, and a
+// message to an envelope a region does not have adds none, which nothing
+// would have rendered. A helper for every region runs the setter of one region
+// on all of them.
 
 #pragma once
 
@@ -63,13 +69,16 @@ static constexpr unsigned maxIndices = 8;
 
 class MessagingHelper {
 public:
-    MessagingHelper(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args, Synth::Impl& impl)
+    // With `everyRegion` a setter below /region<N>/ sets every region,
+    // whatever the index in the path.
+    MessagingHelper(Client& client, int delay, const char* path, const char* sig, const sfizz_arg_t* args, Synth::Impl& impl, bool everyRegion = false)
         : client(client)
         , impl(impl)
         , delay(delay)
         , path(path)
         , sig(sig)
         , request_args(args)
+        , everyRegion_(everyRegion)
     {
     }
 
@@ -102,7 +111,21 @@ public:
             path_ += length;
         }
 
-        return !strcmp(path_, pattern) && !strcmp(this->sig, sig);
+        if (strcmp(path_, pattern) != 0 || strcmp(this->sig, sig) != 0)
+            return false;
+        result_ = Synth::MessageResult::Done;
+        return true;
+    }
+
+    // What became of the message.
+    Synth::MessageResult result() const { return result_; }
+
+    // Notes that the message names a part that is not there. A message to
+    // every region passes over those without it.
+    void noteMissing()
+    {
+        if (!everyRegion_)
+            result_ = Synth::MessageResult::Missing;
     }
 
     // These are the reply/reply2 overloads for the (almost) concrete types, that should
@@ -142,7 +165,18 @@ public:
     void reply(const T& value, const OpcodeSpec<T>& spec) { reply(spec.denormalizeInput(value)); }
 
     template <class T>
-    BoolOrNotIntegral<T> set(T& target, const OpcodeSpec<T>& spec) { target = Opcode::read(spec, request_args[0].s); }
+    BoolOrNotIntegral<T> set(T& target, const OpcodeSpec<T>& spec) { setWord(target, spec); }
+
+    // Reads the word of the message into the target, unless the opcode does
+    // not know it.
+    template <class T>
+    void setWord(T& target, const OpcodeSpec<T>& spec)
+    {
+        if (const auto value = Opcode::readOptional(spec, request_args[0].s))
+            target = *value;
+        else
+            result_ = Synth::MessageResult::Unmatched;
+    }
 
     // sfizz specific types
     void reply(const LFOWave& wave) { reply(static_cast<int>(wave)); }
@@ -258,7 +292,6 @@ public:
         client.receive<'f', 'f'>(delay, path, value1, value2);
     }
 
-    void set(std::string& target) { target = request_args[0].s; }
     void set(float& target, const OpcodeSpec<float>& spec) { target = Opcode::transform(spec, request_args[0].f); }
     void set(float& target) { target = request_args[0].f; }
     void set(LFOWave& target, const OpcodeSpec<LFOWave>& spec) { target = Opcode::transform(spec, request_args[0].i); }
@@ -269,7 +302,7 @@ public:
         } else if (sig[0] == 'F') {
             target = false;
         } else {
-            target = Opcode::read(spec, request_args[0].s);
+            setWord(target, spec);
         }
     }
 
@@ -376,8 +409,13 @@ public:
             member.reset();
         } else if (member.has_value()) {
             set(*member, std::forward<Args>(args)...);
+        } else if (std::is_same<T, EGDescription>::value) {
+            // An envelope the region does not have.
+            noteMissing();
         } else {
             set(member.emplace(), std::forward<Args>(args)...);
+            if (result_ != Synth::MessageResult::Done)
+                member.reset();
         }
     }
 
@@ -445,6 +483,8 @@ public:
     {
         if (map.contains(static_cast<int>(indices.back())))
             set(map[indices.back()], std::forward<Args>(args)...);
+        else
+            noteMissing();
     }
 
     // Below are all methods that will fetch various data structure elements (regions,
@@ -489,9 +529,10 @@ public:
     template <class T, class F, class... Args>
     void dispatch(F&& f, T FilterDescription::*member, Args&&... args)
     {
-        if (auto region = getRegion())
-            if (auto filter = getFilter(*region))
-                inv::invoke(std::forward<F>(f), this, (*filter).*member, std::forward<Args>(args)...);
+        forRegions([&](Region& region) {
+            if (auto filter = getFilter(region))
+                inv::invoke(f, this, (*filter).*member, std::forward<Args>(args)...);
+        });
     }
 
     template <class T, class F, class... Args>
@@ -512,8 +553,9 @@ public:
     template <class T, class F, class... Args>
     void dispatch(F&& f, T Region::*member, Args&&... args)
     {
-        if (auto region = getRegion())
-            inv::invoke(std::forward<F>(f), this, (*region).*member, std::forward<Args>(args)...);
+        forRegions([&](Region& region) {
+            inv::invoke(f, this, region.*member, std::forward<Args>(args)...);
+        });
     }
 
     template <class T, class F, class... Args>
@@ -593,7 +635,7 @@ public:
     {
         const auto idx = index.value_or(indices[0]);
         if (idx >= impl.layers_.size())
-            return {};
+            return missing();
 
         Layer& layer = *impl.layers_[idx];
         return &layer.getRegion();
@@ -603,7 +645,7 @@ public:
     {
         const auto idx = index.value_or(indices[1]);
         if (region.filters.size() <= idx)
-            return {};
+            return missing();
 
         return &region.filters[idx];
     }
@@ -612,7 +654,7 @@ public:
     {
         const auto idx = index.value_or(indices[1]);
         if (region.equalizers.size() <= idx)
-            return {};
+            return missing();
 
         return &region.equalizers[idx];
     }
@@ -621,7 +663,7 @@ public:
     {
         const auto idx = index.value_or(indices[1]);
         if (region.lfos.size() <= idx)
-            return {};
+            return missing();
 
         return &region.lfos[idx];
     }
@@ -630,14 +672,14 @@ public:
     {
         if (indices.size() == 2) {
             if (lfo.sub.empty())
-                return {};
+                return missing();
             else
                 return &lfo.sub.front();
         }
 
         const auto idx = index.value_or(indices[2]);
         if (lfo.sub.size() <= idx)
-            return {};
+            return missing();
 
         return &lfo.sub[idx];
     }
@@ -646,7 +688,7 @@ public:
     {
         const auto idx = index.value_or(indices[1]);
         if (region.flexEGs.size() <= idx)
-            return {};
+            return missing();
 
         return &region.flexEGs[idx];
     }
@@ -655,7 +697,7 @@ public:
     {
         const auto idx = index.value_or(indices[2]) + 1;
         if (desc.points.size() <= idx)
-            return {};
+            return missing();
 
         return &desc.points[idx];
     }
@@ -664,7 +706,7 @@ public:
     {
         const auto idx = index.value_or(indices[0]);
         if (static_cast<int>(idx) >= impl.numVoices_)
-            return {};
+            return missing();
 
         auto& voice = impl.voiceManager_[idx];
         if (voice.isFree())
@@ -688,16 +730,42 @@ public:
     absl::optional<int> checkCC(int i = 0)
     {
         auto cc = index(i);
-        return cc < config::numCCs ? cc : absl::nullopt;
+        if (cc < config::numCCs)
+            return cc;
+        noteMissing();
+        return absl::nullopt;
     }
 
     absl::optional<int> checkNote(int i = 0)
     {
         auto note = sindex(i);
-        return note <= 127 ? note : absl::nullopt;
+        if (note <= 127)
+            return note;
+        noteMissing();
+        return absl::nullopt;
     }
 
 private:
+    // Calls `set` with the region the path names, or with every region. What
+    // the setters forward to it are pointers to members, specs and numbers,
+    // which every call may forward again.
+    template <class F>
+    void forRegions(F&& set)
+    {
+        if (everyRegion_) {
+            for (const auto& layer : impl.layers_)
+                set(layer->getRegion());
+        } else if (Region* region = getRegion()) {
+            set(*region);
+        }
+    }
+
+    std::nullptr_t missing()
+    {
+        noteMissing();
+        return nullptr;
+    }
+
     Client& client;
     absl::InlinedVector<unsigned, maxIndices> indices;
     Synth::Impl& impl;
@@ -705,6 +773,8 @@ private:
     const char* path;
     const char* sig;
     const sfizz_arg_t* request_args;
+    bool everyRegion_ { false };
+    Synth::MessageResult result_ { Synth::MessageResult::Unmatched };
 };
 
 }

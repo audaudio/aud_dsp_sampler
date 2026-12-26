@@ -223,3 +223,37 @@ render the same bit for bit.
   `note_offset_open_bounds` is on.
 - `sfizz/src/sfizz/Defaults.h`, `Defaults.cpp`: the spec of
   `note_offset_open_bounds`, off by default.
+
+## The frames of a voice
+
+Changed for ticket sampler_messages, so that a frame of a file comes out at
+its frame behind the note and the delay of its region, whatever the size of
+the block. sfizz held the position of a voice for one frame while its age was
+0, and set the age behind the first block to 0 where it meant the frames since
+the trigger: every voice played the first frame of its second block twice, and
+everything behind it came one frame late. A region with a `delay` of a block
+or more left out the first frame of its file instead. The six goldens of the
+package were rendered again with this change alone.
+
+- `sfizz/src/sfizz/Voice.cpp`: a voice knows whether it has yet to read its
+  first frame, and its age counts from its trigger.
+
+## The messages of a host
+
+Changed for ticket sampler_messages, so that a host learns what became of a
+message it sends to a synth.
+
+- `sfizz/src/sfizz/Synth.h`, `SynthMessaging.cpp`,
+  `SynthMessagingHelper.hpp`: `dispatchMessage()` returns whether a path
+  with these argument types is known, and whether the region, the filter, the
+  controller or another part it names is there. A word an opcode does not
+  know leaves the value as it is; it set the default before. A message to a
+  filter or pitch envelope that a region does not have adds none; it added
+  one that nothing rendered. The messages that set `sw_label`, `sw_up`,
+  `sw_down` and `sw_previous` with a word are gone: the first copied the word
+  into a string on the audio thread, the others read its address as the number
+  of a key. The number of a key still sets the last three.
+- The same files: a message below `/regions/` sets one opcode on every region
+  at once: `ampeg_...`, `fileg_...`, `filter0/...` and `filter1/...`, with the
+  setters of one region. A region without that filter, envelope or controller
+  is passed over; another opcode is refused.

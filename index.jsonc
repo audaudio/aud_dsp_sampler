@@ -9,6 +9,8 @@
   "summary": "SFZ sampler node of the Audanika Audio Engine on the audaudio fork of sfizz.",
   "domain": [
     "SFZ sampler node aud.sampler.sfz: loads on engine workers with ids, standby synth with a 5 ms crossfade, UMP of MIDI 1.0 and 2.0, sfizz's message API",
+    "Changes while it plays: loop range, crossfade and mode under a held note, envelopes and filters of one or every region (/regions/), an /error answer to what is not taken; AudSfzMessage and AudSfzLoopMode build the messages",
+    "Samples in the SFZ text: AudSfzSampleText puts the bytes of a WAV or FLAC file into a <sample> header",
     "The audaudio fork of sfizz: one sample store per process, streams as engine tasks, trims to the sample cache budget, no allocation on the audio thread",
     "Node presets of SFZ instruments, an instrument of generated samples for tests, a link hook that drops the library of an app that does not use it",
     "apk:/ paths: SFZ files and samples read in place from the assets of an Android app through AAssetManager and a file backend under sfizz",
@@ -18,7 +20,7 @@
   ],
   "interfaces": {
     "uses": {
-      "aud_audio_core": "package dependency: the C ABI 0.4 and node presets",
+      "aud_audio_core": "package dependency: the C ABI 0.4, node presets and OSC messages",
       "aud_audio_graph": "dev dependency: the engine of the native and golden tests",
       "aud_midi_standard": "dev dependency: MIDI messages of the golden and instrument tests"
     },

@@ -34,10 +34,14 @@
 // AUD_ERROR_UNDERFLOW.
 //
 // Messages (osc-001) reach sfizz's message API; the answers come back through
-// the engine. A message with a string or a blob argument, which sfizz would
-// copy or parse on the audio thread, is refused and reported as
-// AUD_ERROR_UNSUPPORTED, like the per-note messages of MIDI 2.0 except poly
-// pressure.
+// the engine. A message with 32-bit integers that matches no path of sfizz is
+// tried once more with 64-bit ones. A message that is not taken is reported
+// as AUD_ERROR_UNSUPPORTED, like the per-note messages of MIDI 2.0 except
+// poly pressure, and answered with "/error" and three strings: its path (cut
+// to 96 bytes), its type tags and a reason. "refused" is a blob, a second
+// string, one of more than 64 bytes or more than four arguments; "unmatched"
+// a path with types sfizz does not know, or a word its opcode does not know;
+// "index" a region, a filter or another part that is not there.
 //
 // The voices (ticket 29): in each block, after its events, a node
 // keeps its sounding voices - those that play and are neither turned off nor

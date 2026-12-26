@@ -56,7 +56,7 @@ dependencies:
     git:
       url: git@github.com:audaudio/aud_dsp_sampler.git
       tag_pattern: "{{version}}"
-    version: ^0.3.0
+    version: ^1.1.0
 ```
 
 Eine App hängt von `aud_audio` und den DSP-Paketen ab, die sie nutzt, und
@@ -138,6 +138,50 @@ void main() {
   print(preset.toJson()); // aud_node_preset.schema.json of aud_audio_core
 }
 ```
+
+Ein Sample, das eine App erzeugt oder aufgenommen hat, reist im Text selbst,
+als Bytes einer WAV- oder FLAC-Datei:
+
+```dart
+import 'dart:typed_data';
+
+import 'package:aud_dsp_sampler/aud_dsp_sampler.dart';
+
+String instrumentOf(Uint8List wavOrFlac) =>
+    '${AudSfzSampleText.header('take 1.wav', wavOrFlac)}' // beendet seine Zeile
+    '<region> sample=take 1.wav pitch_keycenter=60\n';
+```
+
+Der Text ist ein Ladevorgang wie jeder andere. Auf einem Mac mit Apple-Chip
+lädt ein Text von 1 MB in 9 ms, einer von 10 MB in 78 ms und einer von 50 MB in
+0,4 s; davon halten das Bauen des Headers und das Setzen des Textes das
+aufrufende Isolate 3, 30 und 150 ms auf. Bis etwa 10 MB - 78 s mono mit 16 Bit
+und 48 kHz - fällt das nicht ins Gewicht; ein längeres Sample ist besser in
+einer Datei aufgehoben, die gestreamt wird. Ein Sample im Text bleibt ganz im
+Speicher, als 32-Bit-Gleitkommazahlen und einmal pro Knoten.
+
+Nachrichten ändern das Instrument, während es spielt, ohne Ladevorgang:
+
+```dart
+import 'package:aud_audio/aud_audio_ffi.dart';
+import 'package:aud_dsp_sampler/aud_dsp_sampler.dart';
+
+void edit(AudGraph graph, AudNode piano) {
+  graph.messages.listen((m) {
+    if (m.path == AudSfzMessage.error) print('nicht genommen: ${m.arguments}');
+  });
+  // Der Loop der ersten Region, unter einer Note, die klingt.
+  graph.sendMessage(piano, AudSfzMessage.loopRange(0, 24000, 47999));
+  graph.sendMessage(piano, AudSfzMessage.loopCrossfade(0, 0.02));
+  // Das Release jeder Region, ab der nächsten Note.
+  graph.sendMessage(piano, AudSfzMessage.allRegions('ampeg_release', 0.5));
+  // Jeder Opcode, für den sfizz eine Nachricht hat, in dessen Typ.
+  graph.sendMessage(piano, AudSfzMessage.region(0, 'filter0/cutoff', 800.0));
+}
+```
+
+[Nachrichten](#nachrichten) sagt, was eine klingende Note erreicht und warum
+der Knoten `/error` antwortet.
 
 Tests und Beispiele spielen das erzeugte Testinstrument von
 `testing.dart`, das keine Sample-Dateien mitbringt (scope-002):
@@ -293,9 +337,9 @@ sich nichts.
 - Von MIDI 2.0 nimmt der Knoten Noten, Control Changes, Pitch Bend, Channel-
   und Poly-Pressure und Programmwechsel; die übrigen Per-Note-Nachrichten
   haben in sfizz kein Gegenstück und zählen als `AUD_ERROR_UNSUPPORTED`
-- Eine Nachricht mit einem String- oder Blob-Argument oder mit mehr als
-  vier Argumenten wird abgelehnt, weil sfizz sie auf dem Audio-Thread
-  kopieren oder parsen würde
+- Eine Nachricht mit einem Blob, mit zwei Strings, mit einem von mehr als
+  64 Bytes oder mit mehr als vier Argumenten wird abgelehnt: Kein Pfad von
+  sfizz nimmt sie
 - SFZ-Instrumente sind vertrauenswürdige Eingaben: Eine SFZ-Datei kann jede
   Datei per `#include` einbinden oder spielen, die die App lesen kann; die
   Sandbox der App begrenzt, was sie erreicht
@@ -474,10 +518,50 @@ sich nichts.
   wird zu `/region0/ampeg_attack` von sfizz. sfizz antwortet auf dem
   Audio-Thread über die Engine, und `AudGraph.messages` liefert die
   Antworten.
-- Eine Nachricht mit einem String- oder Blob-Argument oder mit mehr als
-  vier Argumenten wird abgewiesen und zählt als `AUD_ERROR_UNSUPPORTED`,
-  da sfizz sie auf dem Audio-Thread kopieren oder parsen würde. Der Fork
-  verwirft die Nachrichten, die seine Regionen wachsen ließen.
+- Eine Ganzzahl kommt so an, wie sfizz sie nimmt: `offset`, `end`,
+  `loop_range` und ihresgleichen zählen in 64 Bit, und eine Nachricht mit
+  32-Bit-Ganzzahlen, die zu keinem Pfad passt, geht noch einmal mit
+  64-Bit-Ganzzahlen an sfizz.
+- Ein String von höchstens 64 Bytes geht durch, für die Opcodes, die ein
+  Wort nehmen: `loop_mode`, `trigger`, `off_mode`, der Typ eines Filters,
+  die Schalter. `sw_label`, `sw_up`, `sw_down` und `sw_previous` nehmen kein
+  Wort: sfizz würde es auf dem Audio-Thread kopieren oder als Zahl lesen. Die
+  letzten drei nehmen die Nummer einer Taste.
+- Eine Nachricht, die nicht genommen wird, zählt als
+  `AUD_ERROR_UNSUPPORTED`, und der Knoten antwortet `/error` mit drei
+  Strings, dem Pfad (auf 96 Bytes gekürzt), den Typ-Tags und dem Grund:
+
+  | Grund       | Die Nachricht                                              |
+  | ----------- | ---------------------------------------------------------- |
+  | `refused`   | hat einen Blob, zwei Strings, einen String von mehr als 64 Bytes oder mehr als vier Argumente, oder setzt einen Opcode auf jeder Region, der nur pro Region gesetzt wird |
+  | `unmatched` | hat einen Pfad, den sfizz mit diesen Typen nicht kennt, z. B. eine Ganzzahl, wo sfizz eine Gleitkommazahl erwartet, oder ein Wort, das ihr Opcode nicht kennt |
+  | `index`     | nennt eine Region, ein Filter, eine Hüllkurve, einen Controller oder ein anderes Teil, das nicht da ist |
+
+  Ohne Instrument antwortet nichts; die Nachricht zählt nur.
+- Der Fork verwirft die Nachrichten, die seine Regionen wachsen ließen.
+- Eine Nachricht unterhalb von `/regions/` setzt einen Opcode auf jeder
+  Region des Instruments: `/regions/ampeg_release f 0.5`. Sie nimmt die
+  Opcodes der Lautstärke-Hüllkurve (`ampeg_...`), der Filter-Hüllkurve
+  (`fileg_...`) und der ersten zwei Filter (`filter0/...`, `filter1/...`),
+  mit den Typen von `/region<N>/`. Eine Region ohne dieses Filter oder diese
+  Hüllkurve wird übergangen. Alle Regionen eines Instruments mit 2.000 davon
+  nehmen das Release in 6,5 µs auf einem Mac mit Apple-Chip, von den 3.750 µs
+  eines Blocks von 180 Frames.
+- Was eine Nachricht ändert, erreicht eine Note, die klingt, oder die nächste:
+
+  | Opcode                          | Erreicht                              |
+  | ------------------------------- | ------------------------------------- |
+  | `loop_range`, `loop_crossfade`, `loop_mode`, `loop_count` | die klingende Note, bei ihrem nächsten Durchlauf |
+  | `offset`, `end`                 | die nächste Note                      |
+  | `ampeg_...`, `fileg_...`        | die nächste Note; auch die klingende, wenn `ampeg_dynamic` oder `fileg_dynamic` an war, als sie begann |
+  | Cutoff, Resonanz, Typ eines Filters | die nächste Note                  |
+
+  Ein Loop, der so verschoben wird, dass er vor der Position einer Stimme
+  endet, holt die Stimme sofort um ganze Loops und ohne seinen Crossfade
+  zurück, was klicken kann. Eine dynamische Hüllkurve nimmt neue Zeiten und
+  Pegel in den Abschnitten, die laufen oder noch kommen; hat sie ihr Sustain
+  erreicht, bleibt sie bis zum Release auf diesem Pegel. Sie kostet eine
+  Stimme eine Berechnung mehr pro Stück eines Blocks.
 
 ### Der Fork von sfizz
 
@@ -536,8 +620,10 @@ sich nichts.
 
 - `aud_dsp_sampler.dart` ist plattformneutral und kompiliert für das Web:
   `AudSfzSampler` hält die IDs des Knotens, `AudSfzPreset.file` und
-  `AudSfzPreset.text` bauen seine Presets, `AudSfzVoiceStats` hält die
-  Stimmen des Prozesses.
+  `AudSfzPreset.text` bauen seine Presets, `AudSfzSampleText.header` legt
+  ein Sample in den Text eines Instruments, `AudSfzMessage` baut die
+  Nachrichten, die eines ändern, mit `AudSfzLoopMode`, und
+  `AudSfzVoiceStats` hält die Stimmen des Prozesses.
 - `aud_dsp_sampler_ffi.dart` ergänzt `AudDspSampler`: `register` ist die
   Registrierungsfunktion für die Paketliste einer Engine, `registerWith`
   registriert bei der Host-API eines Graphen und wirft eine
@@ -578,7 +664,12 @@ node scripts/test-native.js
   Event-Strömen, den Kompressor und den Gain mit ihrem ursprünglichen Code
   auf lauten, leisen, stillen, transienten und einseitigen Signalen, und den
   Render eines Instruments wie dem einer App mit
-  `test/goldens/sfizz_app_instrument.wav`, den Release 0.3.0 renderte.
+  `test/goldens/sfizz_app_instrument.wav`.
+- `sfizz_voice_test.cpp` prüft, dass eine Stimme jeden Frame ihrer Datei
+  einmal und an seinem Frame spielt, für Blöcke von 64, 256 und 1.000
+  Frames, mit `offset` und `delay` und in einem Loop. Vor 1.1.0 spielte
+  jede Stimme einen Frame doppelt, an der ersten Blockgrenze nach ihrer
+  Note; die sechs Goldens wurden mit dieser Reparatur neu gerendert.
 - Die Tests von Ticket 29 prüfen, dass `max_voices` ab dem nächsten Block
   ohne Ladevorgang wirkt, dass eine gestohlene Stimme ohne Sprung
   ausblendet und nach 10 ms frei ist, die Reihenfolge des Stehlens und die
@@ -598,18 +689,20 @@ node scripts/test-native.js
   `smpl`-Chunk schreibt, rendern wie das WAV ihrer Frames.
   `sfizz_synth_test.cpp` prüft die Tastenbereiche, die der Opcode lässt.
 - `--bench` baut den Mikro-Benchmark `test/native/bench/sfizz_bench.cpp`
-  mit -O3 mit dem Fork von Release 0.3.2 (`AUD_BENCH_BASE` nennt eine
-  andere Git-Ref) und mit dem Fork von jetzt, gibt aus, was das Leeren des
+  mit -O3 mit dem Fork von Release 1.1.0 (`AUD_BENCH_BASE` nennt eine
+  andere Git-Ref; die Renders eines Forks vor 1.1.0 weichen um den Frame
+  ab, den seine Stimmen doppelt spielen) und mit dem Fork von jetzt, gibt aus, was das Leeren des
   MIDI-Zustands, der Kompressor, der Gain, ein ruhender Synth und vier
   Synths pro Aufruf vorher und nachher kosten, und seit Ticket 30 die
   Stimmen: einen Block mit 1, 8 und 32 gehaltenen Noten nach Interpolation
   (linear, Hermite, gefensterter Sinc mit 8 Punkten), nach Hüllkurve
   (ADSR, Flex-EG), mit Mono- und Stereo-Samples, mit und ohne bewegtes
   Pitch Bend, daraus die Kosten pro Stimme und den festen Teil eines
-  Blocks, und den Start eines Bursts von 10 Note-ons. Er schlägt fehl,
+  Blocks, den Start eines Bursts von 10 Note-ons und eine Nachricht, die das
+  Release auf 2.000 Regionen setzt. Er schlägt fehl,
   wenn die Renders beider um mehr als 1e-5 des Vollausschlags abweichen
   (sampler-007); mit `UPDATE_GOLDENS=1` schreibt er das Golden mit dem
-  alten Fork. `--bench --android[=<adb serial>]` baut beide für arm64-v8a
+  Fork von vorher. `--bench --android[=<adb serial>]` baut beide für arm64-v8a
   mit dem Android-NDK (`ANDROID_NDK_HOME`, sonst das neueste des SDK),
   führt sie über adb (`ADB`) in `/data/local/tmp/aud_bench` nacheinander
   auf jedem Cluster der Kerne des Geräts aus, mit `taskset` gebunden, und
@@ -631,8 +724,8 @@ node scripts/test-native.js
 ## Status
 
 Vor 1.0 — die API kann sich zwischen Minor-Versionen ändern. Der Knoten, seine Ladevorgänge, der Sample-Speicher,
-die Stimmenlimits und die geteilten Sample-Sets sind fertig (Tickets 25 und
-28 bis 31).
+die Stimmenlimits, die geteilten Sample-Sets (Tickets 25 und 28 bis 31) und die
+Nachrichten, die ein Instrument ändern, während es spielt, sind fertig.
 
 ## Mitwirken
 
